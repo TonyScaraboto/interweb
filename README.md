@@ -20,10 +20,9 @@ npm start
 
 ## O que ele faz
 
-- Sala única com mensagens em tempo real
-- Apelido escolhido na entrada (nomes repetidos recebem um número)
-- Lista de quem está online e avisos de entrada/saída
-- Histórico das últimas 50 mensagens para quem entra (fica na memória; reiniciar o servidor apaga)
+- Busca de usuários pelo apelido
+- Pedido de amizade; a conversa só abre depois que o outro aceita
+- Mensagens diretas entre amigos, com as últimas 50 guardadas no Supabase
 - Reconexão automática e limite simples contra flood
 
 ## Para publicar na internet
