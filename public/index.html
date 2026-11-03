@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>interweb</title>
   <style>
     :root {
@@ -334,44 +334,156 @@
     }
 
     #peer {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: center;
       font-size: .95rem;
       color: var(--muted);
+    }
+
+    #back {
+      display: none;
+      flex: none;
+      background: transparent;
+      color: var(--ink);
+      border-color: transparent;
+      padding: 8px 8px 8px 0;
+    }
+
+    #back::before {
+      content: "← ";
+    }
+
+    .badge {
+      display: inline-block;
+      min-width: 1.2em;
+      margin-left: 6px;
+      padding: 0 6px;
+      border-radius: 99px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-size: .72rem;
+      line-height: 1.4;
+      text-align: center;
     }
 
     #msgForm {
       grid-column: 1 / -1;
       display: flex;
       gap: 10px;
-      padding: 12px 16px;
+      padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
       border-top: 2px solid var(--ink);
     }
 
     #msgForm input {
       flex: 1;
+      min-width: 0;
     }
 
-    @media (max-width: 640px) {
-      #chat {
-        grid-template-columns: 1fr;
-        grid-template-rows: auto minmax(180px, 38vh) 1fr auto;
-        border-width: 0;
-        box-shadow: none;
-        height: 100%;
+    @media (max-width: 760px) {
+      body {
+        align-items: stretch;
+        padding: 0;
       }
 
-      aside,
-      #messages {
-        grid-column: 1;
+      input,
+      button {
+        font-size: 16px;
+      }
+
+      #login {
+        width: 100%;
+        min-height: 100dvh;
+        border: 0;
+        box-shadow: none;
+        padding: max(28px, env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+      }
+
+      #chat.on {
+        width: 100%;
+        height: 100dvh;
+        border: 0;
+        box-shadow: none;
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr auto;
+      }
+
+      header {
+        padding-top: max(12px, env(safe-area-inset-top));
+      }
+
+      #peer {
+        display: none;
       }
 
       aside {
+        grid-column: 1;
         grid-row: 2;
         border-right: 0;
-        border-bottom: 2px solid var(--ink);
+        padding-bottom: calc(16px + env(safe-area-inset-bottom));
       }
 
-      #messages {
-        grid-row: 3;
+      #messages,
+      #msgForm {
+        display: none;
+      }
+
+      #chat.thread aside,
+      #chat.thread .logo {
+        display: none;
+      }
+
+      #chat.thread #messages {
+        display: flex;
+        grid-column: 1;
+        grid-row: 2;
+      }
+
+      #chat.thread #msgForm {
+        display: flex;
+      }
+
+      #chat.thread #status {
+        display: none;
+      }
+
+      #chat.thread #back {
+        display: inline-flex;
+        min-height: 44px;
+      }
+
+      #chat.thread #peer {
+        display: block;
+        color: var(--ink);
+        font-weight: 700;
+        text-align: left;
+      }
+
+      header #logout {
+        padding: 8px 12px;
+      }
+
+      #authBtn,
+      .tabs button {
+        min-height: 44px;
+      }
+
+      #authBtn {
+        width: 100%;
+      }
+
+      .person {
+        min-height: 48px;
+      }
+
+      aside .who,
+      .mini,
+      #searchForm button,
+      #msgForm button {
+        min-height: 44px;
       }
 
       .msg {
@@ -410,8 +522,10 @@
 
   <section id="chat" aria-label="Chat">
     <header>
+      <button type="button" id="back">Amigos</button>
       <span class="logo">inter<b>web</b></span>
-      <span class="right"><span id="peer">Escolha um amigo</span><span id="status">conectando…</span><button type="button" id="logout">Sair</button></span>
+      <span id="peer">Escolha um amigo</span>
+      <span class="right"><span id="status">conectando…</span><button type="button" id="logout">Sair</button></span>
     </header>
     <aside>
       <h2>Buscar</h2>
@@ -421,7 +535,7 @@
       </form>
       <p id="hint"></p>
       <div id="results"></div>
-      <h2>Pedidos</h2>
+      <h2 id="requestTitle" hidden>Pedidos <span id="requestCount" class="badge"></span></h2>
       <div id="requests"></div>
       <h2>Amigos</h2>
       <div id="friends"></div>
@@ -441,6 +555,8 @@
     const sb = supabase.createClient(INTERWEB_CONFIG.url, INTERWEB_CONFIG.anonKey);
     let ws, myName = '', myId = '', retry = 0, signup = false, active = false, timer, currentId = '';
     let friends = [], incoming = [], outgoing = [], online = [], results = [];
+    const unread = new Set();
+    const narrow = () => matchMedia('(max-width: 760px)').matches;
 
     const fmt = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const hint = (t) => { $('hint').textContent = t || ''; };
@@ -498,7 +614,7 @@
       clearTimeout(timer);
       if (ws) ws.close();
       await sb.auth.signOut();
-      chatEl.classList.remove('on');
+      chatEl.classList.remove('on', 'thread');
       loginEl.style.display = '';
       $('passInput').value = '';
     }
@@ -512,8 +628,16 @@
       name.type = 'button';
       name.className = 'who' + (online.includes(person.id) ? ' on' : '') + (person.id === currentId ? ' active' : '');
       name.textContent = person.username;
+      if (unread.has(person.id)) {
+        const mark = document.createElement('span');
+        mark.className = 'badge';
+        mark.textContent = 'nova';
+        name.appendChild(mark);
+      }
       name.onclick = () => {
-        if (friends.some((f) => f.id === person.id) || person.relation === 'friend') send({ type: 'open', userId: person.id });
+        if (!(friends.some((f) => f.id === person.id) || person.relation === 'friend')) return;
+        setThread({ id: person.id, username: person.username });
+        send({ type: 'open', userId: person.id });
       };
       row.appendChild(name);
       if (actionLabel) {
@@ -541,6 +665,8 @@
         if (p.relation === 'incoming') return personRow(p, 'Aceitar', () => send({ type: 'friend_respond', userId: p.id, accept: true }));
         return personRow(p, 'Adicionar', () => send({ type: 'friend_request', userId: p.id }));
       }));
+      $('requestTitle').hidden = incoming.length === 0;
+      $('requestCount').textContent = incoming.length || '';
       fill('requests', incoming.map((p) => personRow(p, 'Aceitar', () => send({ type: 'friend_respond', userId: p.id, accept: true }))));
       fill('friends', friends.map((p) => personRow(p)));
       if (!friends.length) {
@@ -552,14 +678,33 @@
       }
     }
 
+    function showPeople() {
+      currentId = '';
+      chatEl.classList.remove('thread');
+      $('peer').textContent = 'Escolha um amigo';
+      $('msgInput').disabled = true;
+      $('msgForm').querySelector('button').disabled = true;
+      $('msgInput').placeholder = 'Escolha um amigo para conversar';
+      renderPeople();
+    }
+
     function setThread(person) {
       currentId = person ? person.id : '';
+      if (person) unread.delete(person.id);
+      const opening = !!person && narrow() && !chatEl.classList.contains('thread');
+      chatEl.classList.toggle('thread', !!person && narrow());
+      if (opening) requestAnimationFrame(() => $('msgInput').focus());
       $('peer').textContent = person ? person.username : 'Escolha um amigo';
       $('msgInput').disabled = !person;
       $('msgForm').querySelector('button').disabled = !person;
       $('msgInput').placeholder = person ? `Mensagem para ${person.username}` : 'Escolha um amigo para conversar';
       renderPeople();
     }
+
+    $('back').onclick = showPeople;
+    matchMedia('(max-width: 760px)').addEventListener('change', () => {
+      chatEl.classList.toggle('thread', !!currentId && narrow());
+    });
 
     function addMessage(m) {
       const el = document.createElement('div');
@@ -641,7 +786,11 @@
         } else if (m.type === 'message') {
           const other = m.from === myId ? m.to : m.from;
           if (other === currentId) addMessage(m);
-          else if (m.from !== myId) hint(`Nova mensagem de ${m.name}.`);
+          else if (m.from !== myId) {
+            unread.add(other);
+            renderPeople();
+            if (!narrow() || !chatEl.classList.contains('thread')) hint(`Nova mensagem de ${m.name}.`);
+          }
         } else if (m.type === 'notice') {
           hint(m.text);
         } else if (m.type === 'auth_error') {
