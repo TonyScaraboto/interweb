@@ -980,6 +980,10 @@
     const pendingLive = [];
     const threadCache = new Map();
     let paintedKey = '';
+    let pushRegistration = null;
+    let pushWait = null;
+    let pushTask = null;
+    let pushReady = false;
     let pendingNotice = '';
     const openedFrom = new URLSearchParams(location.search).get('aviso');
     if (openedFrom) pendingNotice = openedFrom;
@@ -1211,7 +1215,13 @@
 
     function prepareNotifications() {
       if (!('serviceWorker' in navigator)) return Promise.resolve(null);
-      return navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null);
+      return navigator.serviceWorker.register('/sw.js').then((reg) => {
+        pushRegistration = reg;
+        return navigator.serviceWorker.ready;
+      }).then((reg) => {
+        pushRegistration = reg;
+        return reg;
+      }).catch(() => null);
     }
 
     function vapidKeyBytes(key) {
@@ -1222,41 +1232,128 @@
       return bytes;
     }
 
-    async function subscribePush() {
-      if (!myId) return 'failed';
+    function encodeKey(buffer) {
+      if (!buffer) return '';
+      const bytes = new Uint8Array(buffer);
+      let raw = '';
+      for (let i = 0; i < bytes.length; i += 1) raw += String.fromCharCode(bytes[i]);
+      return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    }
+
+    function subscriptionKeys(sub) {
+      const json = sub.toJSON ? sub.toJSON() : {};
+      const keys = json.keys || {};
+      return {
+        endpoint: sub.endpoint || json.endpoint || '',
+        p256dh: keys.p256dh || encodeKey(sub.getKey && sub.getKey('p256dh')),
+        auth: keys.auth || encodeKey(sub.getKey && sub.getKey('auth')),
+      };
+    }
+
+    async function accountId() {
+      if (myId) return myId;
+      try {
+        const { data } = await sb.auth.getUser();
+        if (data.user) myId = data.user.id;
+      } catch { /* a sessão continua; o aviso tenta de novo */ }
+      return myId;
+    }
+
+    function pushOptions() {
+      return {
+        userVisibleOnly: true,
+        applicationServerKey: vapidKeyBytes(INTERWEB_CONFIG.vapidKey),
+      };
+    }
+
+    async function freshSubscription(reg) {
+      const current = await reg.pushManager.getSubscription();
+      if (current) {
+        const keys = subscriptionKeys(current);
+        if (keys.endpoint && keys.p256dh && keys.auth) return current;
+        try { await current.unsubscribe(); } catch { /* cria uma inscrição nova */ }
+      }
+      try {
+        return reg.pushManager.subscribe(pushOptions());
+      } catch (error) {
+        const stuck = await reg.pushManager.getSubscription();
+        if (stuck) {
+          try { await stuck.unsubscribe(); } catch { /* tenta criar mesmo assim */ }
+          return reg.pushManager.subscribe(pushOptions());
+        }
+        throw error;
+      }
+    }
+
+    function savePushOnServer(keys) {
+      if (!ws || ws.readyState !== 1) return Promise.resolve('offline');
+      return new Promise((resolve) => {
+        const timerId = setTimeout(() => {
+          if (pushWait) pushWait('timeout');
+        }, 8000);
+        pushWait = (result) => {
+          clearTimeout(timerId);
+          pushWait = null;
+          resolve(result);
+        };
+        ws.send(JSON.stringify({ type: 'push_save', endpoint: keys.endpoint, p256dh: keys.p256dh, auth: keys.auth }));
+      });
+    }
+
+    async function savePushHere(keys) {
+      const userId = await accountId();
+      if (!userId) return 'wait';
+      const { error } = await sb.from('push_subscriptions').upsert({
+        user_id: userId,
+        endpoint: keys.endpoint,
+        p256dh: keys.p256dh,
+        auth: keys.auth,
+      }, { onConflict: 'endpoint' });
+      if (!error) return 'saved';
+      const message = String(error.message || '');
+      if (error.code === '42P01' || error.code === 'PGRST205' || /schema cache|could not find the table|relation/i.test(message)) return 'database';
+      return 'save';
+    }
+
+    function subscribePush() {
+      if (!pushTask) {
+        pushTask = registerDevice().finally(() => { pushTask = null; });
+      }
+      return pushTask;
+    }
+
+    async function registerDevice() {
       if (!INTERWEB_CONFIG.vapidKey) return 'server';
-      if (!('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return 'missing';
-      const reg = await prepareNotifications();
+      if (!('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator) || !('PushManager' in window)) return 'missing';
+      const reg = pushRegistration || await prepareNotifications();
       if (!reg || !reg.pushManager) return 'unsupported';
       try {
-        let sub = await reg.pushManager.getSubscription();
-        if (!sub) {
-          sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: vapidKeyBytes(INTERWEB_CONFIG.vapidKey),
-          });
-        }
-        const json = sub.toJSON();
-        if (!json.endpoint || !json.keys || !json.keys.p256dh || !json.keys.auth) return 'failed';
-        const { error } = await sb.from('push_subscriptions').upsert({
-          user_id: myId,
-          endpoint: json.endpoint,
-          p256dh: json.keys.p256dh,
-          auth: json.keys.auth,
-        }, { onConflict: 'endpoint' });
-        return error ? 'database' : 'saved';
+        const sub = await freshSubscription(reg);
+        const keys = subscriptionKeys(sub);
+        if (!keys.endpoint || !keys.p256dh || !keys.auth) return 'failed';
+        const saved = await savePushOnServer(keys);
+        const local = saved === 'saved' ? 'saved' : await savePushHere(keys);
+        const result = local === 'saved' ? 'saved' : (saved === 'database' ? 'database' : local);
+        pushReady = result === 'saved';
+        if (pushReady) syncNotifyButton();
+        return result;
       } catch (error) {
-        const message = String(error && error.message || '');
-        if (message.includes('push service') || message.includes('not supported')) return 'unsupported';
+        pushReady = false;
+        const message = String((error && (error.message || error.name)) || '');
+        if (/push service|not supported|not available/i.test(message)) return 'unsupported';
+        if (/denied|not allowed|permission/i.test(message)) return 'blocked';
         return 'failed';
       }
     }
 
     function pushNote(result) {
-      if (result === 'saved') return 'Avisos ativados. A mensagem chega mesmo com o aplicativo fechado.';
+      if (result === 'saved') return 'Avisos ativados. Este aparelho está registrado e a mensagem chega mesmo com o aplicativo fechado.';
       if (result === 'server') return 'O aviso com o aplicativo fechado ainda não está ativo no servidor publicado.';
       if (result === 'unsupported') return 'Este navegador não entrega avisos com o aplicativo fechado. No Android, abra o interweb pelo Chrome, pelo ícone da tela inicial.';
       if (result === 'database') return 'A permissão foi dada, mas o registro ainda não existe. Rode de novo o arquivo supabase/schema.sql no SQL Editor.';
+      if (result === 'blocked') return 'Os avisos estão bloqueados nas configurações do navegador.';
+      if (result === 'wait') return 'A conta ainda está conectando. Toque em avisos de novo em alguns segundos.';
+      if (result === 'save') return 'A permissão foi dada, mas não consegui guardar este aparelho. Toque em avisos de novo.';
       return 'A permissão foi dada, mas este aparelho ainda não foi registrado. Abra o interweb de novo pelo ícone.';
     }
 
@@ -1275,7 +1372,8 @@
       btn.setAttribute('aria-label', on ? 'Avisos ativados' : 'Ativar avisos de mensagem');
       const text = $('notifyText');
       if (ios() && !standalone()) text.textContent = 'No iPhone, os avisos pedem permissão só depois de abrir pelo ícone da Tela de Início.';
-      else if (on) text.textContent = 'Avisos ativados. A mensagem chega mesmo com o aplicativo fechado.';
+      else if (on && pushReady) text.textContent = 'Avisos ativados. Este aparelho está registrado.';
+      else if (on) text.textContent = 'Permissão dada. Toque de novo para registrar este aparelho.';
       else text.textContent = 'Toque para permitir avisos de mensagem.';
     }
 
@@ -1346,6 +1444,14 @@
         closeMsgMenu();
         syncNotifyButton();
         syncInstall();
+        const allowed = 'Notification' in window && Notification.permission === 'granted';
+        if (allowed && !pushReady && !(ios() && !standalone())) {
+          subscribePush().then((result) => {
+            if (result === 'missing') return;
+            settingsNote(result === 'saved' ? '' : pushNote(result));
+            syncNotifyButton();
+          });
+        }
       }
     }
 
@@ -1669,10 +1775,15 @@
 
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data);
-        if (m.type === 'welcome') {
+        if (m.type === 'push_saved') {
+          if (pushWait) pushWait(m.ok ? 'saved' : (m.missing ? 'database' : 'save'));
+        } else if (m.type === 'welcome') {
           myName = m.name;
           myId = m.id;
-          subscribePush();
+          subscribePush().then((result) => {
+            if (result === 'missing' || !chatEl.classList.contains('settings')) return;
+            settingsNote(result === 'saved' ? '' : pushNote(result));
+          });
           if (!currentId) showThread([]);
         } else if (m.type === 'roster') {
           friends = m.friends || [];

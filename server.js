@@ -91,6 +91,28 @@ function previewBody(kind, body) {
   return body;
 }
 
+async function savePushSubscription(user, data) {
+  const endpoint = typeof data.endpoint === 'string' ? data.endpoint.trim() : '';
+  const p256dh = typeof data.p256dh === 'string' ? data.p256dh.trim() : '';
+  const authKey = typeof data.auth === 'string' ? data.auth.trim() : '';
+  if (!endpoint.startsWith('https://') || endpoint.length > 2000 || !p256dh || p256dh.length > 255 || !authKey || authKey.length > 255) {
+    return { ok: false };
+  }
+  const row = { user_id: user.id, endpoint, p256dh, auth: authKey };
+  let { error } = await user.db.from('push_subscriptions').upsert(row, { onConflict: 'endpoint' });
+  if (error && (error.code === '42P10' || /on conflict|unique or exclusion/i.test(error.message || ''))) {
+    ({ error } = await user.db.from('push_subscriptions').insert(row));
+    if (error && error.code === '23505') {
+      ({ error } = await user.db.from('push_subscriptions').update({ p256dh, auth: authKey }).eq('endpoint', endpoint).eq('user_id', user.id));
+    }
+  }
+  if (error) {
+    console.error('push save', error.code || '', error.message || error);
+    return { ok: false, missing: isMissing(error) };
+  }
+  return { ok: true };
+}
+
 async function pushOffline(user, otherId, notice) {
   if (!pushEnabled) return;
   try {
@@ -613,6 +635,9 @@ wss.on('connection', (ws) => {
     try {
       if (data.type === 'ping') {
         send(ws, { type: 'pong' });
+      } else if (data.type === 'push_save') {
+        const saved = await savePushSubscription(user, data);
+        send(ws, { type: 'push_saved', ok: saved.ok, missing: !!saved.missing });
       } else if (data.type === 'logout') {
         users.delete(ws);
         if (!socketsOf(user.id).length) {
