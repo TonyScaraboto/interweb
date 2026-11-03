@@ -15,7 +15,11 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
 const PORT = process.env.PORT || 3000;
 const MAX_TEXT = 500;
 const AUTH_TIMEOUT_MS = 10000;
+const MAX_PAYLOAD = 8 * 1024;
+const MAX_CONNECTIONS = 200;
+const MAX_SOCKETS_PER_USER = 4;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const PACE_MS = { search: 400, friend_request: 500, friend_respond: 500, open: 300, hide: 300 };
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -32,12 +36,26 @@ app.get('/config.js', (_req, res) => {
 app.use(express.static(path.join(__dirname, 'public')));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: MAX_PAYLOAD });
 
 const users = new Map(); // ws -> { id, name, token, db, social }
 
 const clean = (s, max) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, max);
 const send = (ws, data) => { if (ws.readyState === 1) ws.send(JSON.stringify(data)); };
+
+function limited(ws, type) {
+  const now = Date.now();
+  if (!ws.pace) ws.pace = {};
+  if (now - (ws.pace[type] || 0) < PACE_MS[type]) {
+    if (now - (ws.paceNotice || 0) > 1000) {
+      ws.paceNotice = now;
+      send(ws, { type: 'notice', text: 'Espere um instante e tente de novo.' });
+    }
+    return true;
+  }
+  ws.pace[type] = now;
+  return false;
+}
 
 function userClient(token) {
   return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -60,16 +78,42 @@ function sendTo(id, data) {
 const stillOnline = (id) => socketsOf(id).length > 0;
 
 function isMissing(error) {
-  return error?.code === '42P01' || /schema cache|could not find the table|relation/i.test(error?.message || '');
+  return error?.code === '42P01'
+    || error?.code === 'PGRST204'
+    || /schema cache|could not find the table|could not find the|relation/i.test(error?.message || '');
 }
 
 function fail(ws, error) {
+  console.error(error?.code || '', error?.message || error);
   send(ws, {
     type: 'notice',
     text: isMissing(error)
       ? 'Falta criar as tabelas no Supabase. Rode o arquivo supabase/schema.sql no SQL Editor.'
       : 'Não foi possível concluir. Tente de novo.',
   });
+}
+
+function missingColumn(error) {
+  return error?.code === '42703';
+}
+
+async function recentMessages(db, id) {
+  const full = await db
+    .from('direct_messages')
+    .select('id, sender, recipient, body, kind, created_at')
+    .or(`sender.eq.${id},recipient.eq.${id}`)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (!full.error) return full.data || [];
+  if (!missingColumn(full.error)) throw full.error;
+  const plain = await db
+    .from('direct_messages')
+    .select('id, sender, recipient, body, created_at')
+    .or(`sender.eq.${id},recipient.eq.${id}`)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (plain.error) throw plain.error;
+  return plain.data || [];
 }
 
 async function ensureProfile(db, user) {
@@ -121,23 +165,13 @@ async function roster(db, id) {
     else outgoing.push(item);
   }
   const hidden = await hiddenIds(db, id);
-  let recent = [];
-  if (friends.length) {
-    const { data: msgs, error: mErr } = await db
-      .from('direct_messages')
-      .select('id, sender, recipient, body, created_at')
-      .or(`sender.eq.${id},recipient.eq.${id}`)
-      .order('created_at', { ascending: false })
-      .limit(200);
-    if (mErr) throw mErr;
-    recent = msgs || [];
-  }
+  const recent = friends.length ? await recentMessages(db, id) : [];
   for (const friend of friends) {
     const hit = recent.find((m) => {
       const other = m.sender === id ? m.recipient : m.sender;
       return other === friend.id && !hidden.has(m.id);
     });
-    friend.preview = hit ? hit.body : '';
+    friend.preview = hit ? mediaLabel(hit) : '';
     friend.previewAt = hit ? Date.parse(hit.created_at) : 0;
   }
   friends.sort((a, b) => (b.previewAt - a.previewAt) || a.username.localeCompare(b.username, 'pt-BR'));
@@ -152,6 +186,43 @@ async function hiddenIds(db, id) {
     throw error;
   }
   return new Set((data || []).map((row) => row.message_id));
+}
+
+const MEDIA_EXT = {
+  image: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
+  audio: ['webm', 'mp3', 'm4a', 'mp4', 'ogg', 'wav', 'aac'],
+  video: ['mp4', 'webm', 'mov'],
+};
+
+function mediaLabel(row) {
+  if (row.kind === 'image') return 'Foto';
+  if (row.kind === 'audio') return 'Áudio';
+  if (row.kind === 'video') return 'Vídeo';
+  return row.body || '';
+}
+
+function validMediaPath(userId, kind, mediaPath) {
+  if (typeof mediaPath !== 'string' || !MEDIA_EXT[kind]) return false;
+  const match = /^([0-9a-f-]{36})\/([0-9a-f-]{36})\.([a-z0-9]+)$/i.exec(mediaPath);
+  return !!match && match[1] === userId && MEDIA_EXT[kind].includes(match[3].toLowerCase());
+}
+
+async function signMedia(db, mediaPath) {
+  if (!mediaPath) return '';
+  const { data, error } = await db.storage.from('chat-media').createSignedUrl(mediaPath, 1800);
+  if (error || !data?.signedUrl) return '';
+  return data.signedUrl;
+}
+
+async function deliverMessage(user, otherId, message) {
+  const mine = { ...message, mediaUrl: await signMedia(user.db, message.mediaPath) };
+  delete mine.mediaPath;
+  sendTo(user.id, mine);
+  const peer = [...users.values()].find((u) => u.id === otherId);
+  if (!peer) return;
+  const theirs = { ...message, mediaUrl: await signMedia(peer.db, message.mediaPath) };
+  delete theirs.mediaPath;
+  sendTo(otherId, theirs);
 }
 
 async function pushRoster(user) {
@@ -258,23 +329,34 @@ async function openThread(ws, user, otherId, ticket) {
   }
   const friend = user.social.friends.find((f) => f.id === otherId);
   const hidden = await hiddenIds(user.db, user.id);
-  const { data, error } = await user.db
+  let { data, error } = await user.db
     .from('direct_messages')
-    .select('id, sender, body, created_at')
+    .select('id, sender, body, kind, media_path, created_at')
     .or(`and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`)
     .order('created_at', { ascending: false })
     .limit(50);
+  if (error && missingColumn(error)) {
+    ({ data, error } = await user.db
+      .from('direct_messages')
+      .select('id, sender, body, created_at')
+      .or(`and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`)
+      .order('created_at', { ascending: false })
+      .limit(50));
+  }
   if (error) throw error;
-  const messages = (data || [])
-    .filter((m) => !hidden.has(m.id))
-    .reverse()
-    .map((m) => ({
+  const rows = (data || []).filter((m) => !hidden.has(m.id)).reverse();
+  const messages = [];
+  for (const m of rows) {
+    messages.push({
       id: m.id,
       from: m.sender,
       name: m.sender === user.id ? user.name : friend.username,
-      text: m.body,
+      text: m.body || '',
+      kind: m.kind || 'text',
+      mediaUrl: await signMedia(user.db, m.media_path),
       time: Date.parse(m.created_at),
-    }));
+    });
+  }
   send(ws, { type: 'thread', with: friend, messages, ticket });
 }
 
@@ -299,20 +381,48 @@ async function hideMessage(ws, user, messageId) {
   await pushRoster(user);
 }
 
-async function sendMessage(user, otherId, text) {
+async function sendMessage(user, otherId, text, kind, mediaPath) {
   if (!UUID.test(otherId) || !isFriend(user, otherId)) {
     return sendTo(user.id, { type: 'notice', text: 'Só dá para conversar com um amigo aceito.' });
   }
+  const safeKind = ['image', 'audio', 'video'].includes(kind) ? kind : 'text';
   const body = clean(text, MAX_TEXT);
-  if (!body) return;
-  const { data, error } = await user.db
+  if (safeKind === 'text') {
+    if (!body) return;
+  } else if (!validMediaPath(user.id, safeKind, mediaPath)) {
+    return sendTo(user.id, { type: 'notice', text: 'Não foi possível enviar este arquivo.' });
+  } else {
+    const fileName = mediaPath.split('/')[1];
+    const { data: files, error: listError } = await user.db.storage.from('chat-media').list(user.id, { search: fileName, limit: 5 });
+    if (listError) throw listError;
+    if (!(files || []).some((file) => file.name === fileName)) {
+      return sendTo(user.id, { type: 'notice', text: 'O arquivo não chegou ao armazenamento.' });
+    }
+  }
+  let { data, error } = await user.db
     .from('direct_messages')
-    .insert({ sender: user.id, recipient: otherId, body })
+    .insert({
+      sender: user.id,
+      recipient: otherId,
+      body: body || null,
+      kind: safeKind,
+      media_path: safeKind === 'text' ? null : mediaPath,
+    })
     .select('id, created_at')
     .single();
+  if (error && missingColumn(error)) {
+    if (safeKind !== 'text') {
+      return sendTo(user.id, { type: 'notice', text: 'Para enviar foto, áudio e vídeo, rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
+    }
+    ({ data, error } = await user.db
+      .from('direct_messages')
+      .insert({ sender: user.id, recipient: otherId, body })
+      .select('id, created_at')
+      .single());
+  }
   if (error) throw error;
   const friend = user.social.friends.find((f) => f.id === otherId);
-  const msg = {
+  await deliverMessage(user, otherId, {
     type: 'message',
     id: data.id,
     from: user.id,
@@ -320,10 +430,10 @@ async function sendMessage(user, otherId, text) {
     name: user.name,
     peerName: friend?.username || 'usuário',
     text: body,
+    kind: safeKind,
+    mediaPath: safeKind === 'text' ? '' : mediaPath,
     time: Date.parse(data.created_at),
-  };
-  sendTo(user.id, msg);
-  sendTo(otherId, msg);
+  });
 }
 
 async function authenticate(token) {
@@ -339,6 +449,11 @@ async function authenticate(token) {
 }
 
 wss.on('connection', (ws) => {
+  ws.on('error', () => {});
+  if (wss.clients.size > MAX_CONNECTIONS) {
+    ws.close(1013, 'busy');
+    return;
+  }
   ws.lastMsg = 0;
 
   const timer = setTimeout(() => {
@@ -346,6 +461,7 @@ wss.on('connection', (ws) => {
   }, AUTH_TIMEOUT_MS);
 
   ws.on('message', async (raw) => {
+    if (raw.length > MAX_PAYLOAD) return;
     let data;
     try { data = JSON.parse(raw); } catch { return; }
 
@@ -358,6 +474,11 @@ wss.on('connection', (ws) => {
       if (!user) {
         send(ws, { type: 'auth_error' });
         ws.close(4003, 'unauthorized');
+        return;
+      }
+      if (socketsOf(user.id).length >= MAX_SOCKETS_PER_USER) {
+        send(ws, { type: 'notice', text: 'Há sessões demais abertas nesta conta.' });
+        ws.close(4008, 'too many');
         return;
       }
       clearTimeout(timer);
@@ -377,16 +498,21 @@ wss.on('connection', (ws) => {
     if (!user) return;
 
     try {
-      if (data.type === 'search') await searchUsers(ws, user, data.query);
-      else if (data.type === 'friend_request') await addFriend(user, data.userId);
-      else if (data.type === 'friend_respond') await respondFriend(user, data.userId, !!data.accept);
-      else if (data.type === 'open') await openThread(ws, user, data.userId, data.ticket);
-      else if (data.type === 'hide') await hideMessage(ws, user, data.messageId);
-      else if (data.type === 'message') {
+      if (data.type === 'search') {
+        if (!limited(ws, 'search')) await searchUsers(ws, user, data.query);
+      } else if (data.type === 'friend_request') {
+        if (!limited(ws, 'friend_request')) await addFriend(user, data.userId);
+      } else if (data.type === 'friend_respond') {
+        if (!limited(ws, 'friend_respond')) await respondFriend(user, data.userId, !!data.accept);
+      } else if (data.type === 'open') {
+        if (!limited(ws, 'open')) await openThread(ws, user, data.userId, data.ticket);
+      } else if (data.type === 'hide') {
+        if (!limited(ws, 'hide')) await hideMessage(ws, user, data.messageId);
+      } else if (data.type === 'message') {
         const now = Date.now();
         if (now - ws.lastMsg < 300) return;
         ws.lastMsg = now;
-        await sendMessage(user, data.to, data.text);
+        await sendMessage(user, data.to, data.text, data.kind, data.mediaPath);
       }
     } catch (error) {
       fail(ws, error);

@@ -23,12 +23,31 @@ create table if not exists public.direct_messages (
   id uuid primary key default gen_random_uuid(),
   sender uuid not null references public.profiles (id) on delete cascade,
   recipient uuid not null references public.profiles (id) on delete cascade,
-  body text not null check (char_length(body) between 1 and 500),
+  body text,
+  kind text not null default 'text',
+  media_path text,
   created_at timestamptz not null default now(),
+  constraint direct_messages_body_check check (body is null or char_length(body) between 1 and 500),
+  constraint direct_messages_payload_check check (
+    (kind = 'text' and media_path is null and body is not null)
+    or (kind in ('image', 'audio', 'video') and media_path is not null)
+  ),
   check (sender <> recipient)
 );
 
 create index if not exists direct_messages_pair on public.direct_messages (sender, recipient, created_at desc);
+
+-- Bancos já criados: libera foto, áudio e vídeo sem quebrar as mensagens de texto.
+alter table public.direct_messages add column if not exists kind text not null default 'text';
+alter table public.direct_messages add column if not exists media_path text;
+alter table public.direct_messages alter column body drop not null;
+alter table public.direct_messages drop constraint if exists direct_messages_body_check;
+alter table public.direct_messages drop constraint if exists direct_messages_payload_check;
+alter table public.direct_messages add constraint direct_messages_body_check check (body is null or char_length(body) between 1 and 500);
+alter table public.direct_messages add constraint direct_messages_payload_check check (
+  (kind = 'text' and media_path is null and body is not null)
+  or (kind in ('image', 'audio', 'video') and media_path is not null)
+);
 
 -- Mensagem apagada some só para quem apertou. A outra pessoa continua vendo.
 create table if not exists public.message_hides (
@@ -86,6 +105,13 @@ drop policy if exists "dm insert friend" on public.direct_messages;
 create policy "dm insert friend" on public.direct_messages
   for insert to authenticated with check (
     sender = auth.uid()
+    and (
+      (kind = 'text' and media_path is null)
+      or (
+        kind in ('image', 'audio', 'video')
+        and media_path like (auth.uid()::text || '/%')
+      )
+    )
     and exists (
       select 1 from public.friendships f
       where f.status = 'accepted'
@@ -125,3 +151,40 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- Arquivos ficam privados. Quem não participa da conversa não consegue ler.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'chat-media',
+  'chat-media',
+  false,
+  26214400,
+  array['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime','audio/webm','audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/x-wav','audio/aac']
+)
+on conflict (id) do update set
+  public = false,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "chat media upload own" on storage.objects;
+create policy "chat media upload own" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'chat-media'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "chat media read participants" on storage.objects;
+create policy "chat media read participants" on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'chat-media'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or exists (
+        select 1 from public.direct_messages m
+        where m.media_path = name
+          and (m.sender = auth.uid() or m.recipient = auth.uid())
+      )
+    )
+  );

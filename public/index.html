@@ -258,6 +258,43 @@
       font-weight: 400;
     }
 
+    .msg,
+    #messages {
+      user-select: none;
+    }
+
+    .media {
+      display: block;
+      width: min(260px, 100%);
+      max-height: 280px;
+      margin-top: 6px;
+      border-radius: 8px;
+      background: #000;
+      -webkit-user-drag: none;
+    }
+
+    audio.media {
+      width: min(240px, 100%);
+      height: 36px;
+      background: transparent;
+    }
+
+    #chat.concealed #messages,
+    #chat.concealed #msgForm {
+      filter: blur(16px);
+    }
+
+    @media print {
+      #chat,
+      #msgMenu {
+        display: none !important;
+      }
+
+      body::after {
+        content: "Esta conversa não pode ser impressa.";
+      }
+    }
+
     .sys {
       align-self: center;
       font-size: .8rem;
@@ -473,6 +510,30 @@
       min-width: 0;
     }
 
+    #msgForm .tool {
+      flex: none;
+      background: transparent;
+      color: var(--ink);
+      padding: 8px 10px;
+    }
+
+    #msgForm .tool.rec {
+      color: #d93025;
+      border-color: #d93025;
+    }
+
+    #mic {
+      width: 44px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #mic svg {
+      display: block;
+    }
+
     @media (max-width: 760px) {
       body {
         align-items: stretch;
@@ -635,8 +696,11 @@
     </aside>
     <div id="messages" aria-live="polite"></div>
     <form id="msgForm">
+      <input id="fileInput" type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/*">
+      <button type="button" class="tool" id="attach" disabled aria-label="Enviar foto, vídeo ou áudio">+</button>
       <input id="msgInput" maxlength="500" placeholder="Escolha um amigo para conversar" autocomplete="off" aria-label="Mensagem" disabled>
-      <button type="submit" disabled>Enviar</button>
+      <button type="button" class="tool" id="mic" disabled aria-label="Gravar áudio"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></button>
+      <button type="submit" id="sendBtn" disabled>Enviar</button>
     </form>
   </section>
 
@@ -712,6 +776,7 @@
       active = false;
       clearTimeout(timer);
       if (ws) ws.close();
+      stopRecording(true);
       await sb.auth.signOut();
       chatEl.classList.remove('on', 'thread');
       loginEl.style.display = '';
@@ -810,9 +875,9 @@
       currentId = '';
       chatEl.classList.remove('thread');
       $('peer').textContent = 'Escolha um amigo';
-      $('msgInput').disabled = true;
-      $('msgForm').querySelector('button').disabled = true;
       $('msgInput').placeholder = 'Escolha um amigo para conversar';
+      setComposer(false);
+      stopRecording(true);
       closeMsgMenu();
       box.innerHTML = '';
       renderPeople();
@@ -820,6 +885,7 @@
 
     function openChat(person) {
       closeMsgMenu();
+      stopRecording(true);
       const ticket = ++openTicket;
       threadReady = false;
       pendingLive.length = 0;
@@ -833,8 +899,7 @@
       const opening = !!person && narrow() && !chatEl.classList.contains('thread');
       chatEl.classList.toggle('thread', !!person && narrow());
       $('peer').textContent = person ? person.username : 'Escolha um amigo';
-      $('msgInput').disabled = !person || !!loading;
-      $('msgForm').querySelector('button').disabled = !person || !!loading;
+      setComposer(!!person && !loading);
       $('msgInput').placeholder = loading
         ? 'Carregando conversa…'
         : person ? `Mensagem para ${person.username}` : 'Escolha um amigo para conversar';
@@ -848,12 +913,26 @@
       chatEl.classList.toggle('thread', !!currentId && narrow());
     });
 
+    function previewText(m) {
+      if (m.kind === 'image') return 'Foto';
+      if (m.kind === 'audio') return 'Áudio';
+      if (m.kind === 'video') return 'Vídeo';
+      return m.text || '';
+    }
+
+    function setComposer(on) {
+      $('msgInput').disabled = !on;
+      $('attach').disabled = !on;
+      $('mic').disabled = !on || !!recorder;
+      $('sendBtn').disabled = !on;
+    }
+
     function addMessage(m) {
       const el = document.createElement('div');
       const mine = m.from === myId || m.name === myName;
       el.className = 'msg' + (mine ? ' me' : '');
       if (m.id) el.dataset.id = m.id;
-      el.dataset.text = m.text;
+      el.dataset.text = previewText(m);
       el.dataset.time = String(m.time || 0);
       const who = document.createElement('div');
       who.className = 'who';
@@ -862,11 +941,41 @@
       time.className = 'time';
       time.textContent = fmt(m.time);
       who.appendChild(time);
-      const text = document.createElement('div');
-      text.textContent = m.text;
-      el.append(who, text);
+      el.appendChild(who);
+      const kind = m.kind || 'text';
+      if (kind === 'image' && m.mediaUrl) el.appendChild(mediaView('img', m.mediaUrl, 'Foto'));
+      else if (kind === 'video' && m.mediaUrl) el.appendChild(mediaView('video', m.mediaUrl));
+      else if (kind === 'audio' && m.mediaUrl) el.appendChild(mediaView('audio', m.mediaUrl));
+      else {
+        const text = document.createElement('div');
+        text.textContent = m.text || '';
+        el.appendChild(text);
+      }
+      if (m.text && kind !== 'text') {
+        const caption = document.createElement('div');
+        caption.textContent = m.text;
+        el.appendChild(caption);
+      }
       box.appendChild(el);
       box.scrollTop = box.scrollHeight;
+    }
+
+    function mediaView(tag, url, alt) {
+      const el = document.createElement(tag);
+      el.className = 'media';
+      el.src = url;
+      el.draggable = false;
+      el.setAttribute('draggable', 'false');
+      if (alt) el.alt = alt;
+      if (tag !== 'img') {
+        el.controls = true;
+        el.controlsList = 'nodownload noplaybackrate';
+        el.setAttribute('controlsList', 'nodownload noplaybackrate');
+        el.disablePictureInPicture = true;
+        if (tag === 'video') el.playsInline = true;
+      }
+      el.addEventListener('contextmenu', (e) => e.preventDefault());
+      return el;
     }
 
     let menuTarget = null;
@@ -990,7 +1099,7 @@
       const history = m.messages || [];
       const live = pendingLive.splice(0, pendingLive.length);
       const last = history[history.length - 1] || live[live.length - 1];
-      if (last) notePreview(m.with.id, last.text, last.time);
+      if (last) notePreview(m.with.id, previewText(last), last.time);
       threadReady = true;
       setThread(m.with);
       showThread(history);
@@ -1048,7 +1157,7 @@
           applyThread(m);
         } else if (m.type === 'message') {
           const other = m.from === myId ? m.to : m.from;
-          notePreview(other, m.text, m.time);
+          notePreview(other, previewText(m), m.time);
           if (other === currentId && threadReady) {
             addMessage(m);
             renderPeople();
@@ -1074,8 +1183,13 @@
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (!active) return;
+        if (event.code === 4008) {
+          statusEl.textContent = 'Há sessões demais abertas nesta conta.';
+          statusEl.className = 'off';
+          return;
+        }
         statusEl.textContent = 'desconectado. Tentando reconectar…';
         statusEl.className = 'off';
         timer = setTimeout(connect, Math.min(1000 * ++retry, 5000));
@@ -1093,10 +1207,127 @@
       e.preventDefault();
       const input = $('msgInput');
       const text = input.value.trim();
-      if (!text || !currentId) return;
-      send({ type: 'message', to: currentId, text });
+      if (!text || !currentId || !threadReady) return;
+      send({ type: 'message', to: currentId, text, kind: 'text' });
       input.value = '';
     });
+
+    const MEDIA_TYPES = {
+      'image/jpeg': ['image', 'jpg', 8],
+      'image/png': ['image', 'png', 8],
+      'image/webp': ['image', 'webp', 8],
+      'image/gif': ['image', 'gif', 8],
+      'video/mp4': ['video', 'mp4', 25],
+      'video/webm': ['video', 'webm', 25],
+      'video/quicktime': ['video', 'mov', 25],
+      'audio/webm': ['audio', 'webm', 10],
+      'audio/mpeg': ['audio', 'mp3', 10],
+      'audio/mp3': ['audio', 'mp3', 10],
+      'audio/mp4': ['audio', 'm4a', 10],
+      'audio/ogg': ['audio', 'ogg', 10],
+      'audio/wav': ['audio', 'wav', 10],
+      'audio/x-wav': ['audio', 'wav', 10],
+      'audio/aac': ['audio', 'aac', 10],
+    };
+
+    function threadNote(text) {
+      hint(text);
+      if (!currentId) return;
+      const el = document.createElement('div');
+      el.className = 'sys';
+      el.textContent = text;
+      box.appendChild(el);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function uploadMedia(file) {
+      if (!currentId || !threadReady || !myId) return;
+      const target = currentId;
+      const mime = (file.type || '').split(';')[0].trim().toLowerCase();
+      const spec = MEDIA_TYPES[mime];
+      if (!spec) {
+        threadNote('Use foto (JPG, PNG, WEBP, GIF), vídeo (MP4, WEBM) ou áudio.');
+        return;
+      }
+      const [kind, ext, maxMb] = spec;
+      if (file.size > maxMb * 1024 * 1024) {
+        threadNote(`Esse arquivo passa de ${maxMb} MB.`);
+        return;
+      }
+      const path = `${myId}/${crypto.randomUUID()}.${ext}`;
+      setComposer(false);
+      $('msgInput').placeholder = 'Enviando…';
+      const { error } = await sb.storage.from('chat-media').upload(path, file, { contentType: mime, upsert: false });
+      const stillHere = currentId === target && threadReady;
+      if (stillHere) {
+        setComposer(true);
+        $('msgInput').placeholder = `Mensagem para ${$('peer').textContent}`;
+      }
+      if (error) {
+        if (stillHere) threadNote('Não foi possível enviar o arquivo. Confira se o armazenamento foi criado no Supabase.');
+        return;
+      }
+      send({ type: 'message', to: target, kind, mediaPath: path, text: '' });
+    }
+
+    $('attach').onclick = () => { if (!$('attach').disabled) $('fileInput').click(); };
+    $('fileInput').onchange = () => {
+      const file = $('fileInput').files && $('fileInput').files[0];
+      $('fileInput').value = '';
+      if (file) uploadMedia(file);
+    };
+
+    let recorder = null;
+    let recordStream = null;
+    let discardRecording = false;
+
+    function stopRecording(discard) {
+      if (!recorder) return;
+      discardRecording = !!discard;
+      recorder.stop();
+    }
+
+    $('mic').onclick = async () => {
+      if ($('mic').disabled && !recorder) return;
+      if (recorder) {
+        stopRecording(false);
+        return;
+      }
+      if (!currentId || !threadReady || !navigator.mediaDevices) return;
+      try {
+        recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        threadNote('Permita o microfone para gravar um áudio.');
+        return;
+      }
+      const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+      recorder = new MediaRecorder(recordStream, mime ? { mimeType: mime } : undefined);
+      const chunks = [];
+      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        recordStream.getTracks().forEach((track) => track.stop());
+        recordStream = null;
+        recorder = null;
+        $('mic').setAttribute('aria-label', 'Gravar áudio');
+        $('mic').classList.remove('rec');
+        $('mic').disabled = !threadReady;
+        if (!discardRecording && blob.size > 800) {
+          uploadMedia(new File([blob], 'audio.webm', { type: blob.type || 'audio/webm' }));
+        }
+        discardRecording = false;
+      };
+      discardRecording = false;
+      recorder.start();
+      $('mic').setAttribute('aria-label', 'Parar gravação');
+      $('mic').classList.add('rec');
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      chatEl.classList.toggle('concealed', document.visibilityState !== 'visible');
+    });
+    box.addEventListener('copy', (e) => e.preventDefault());
+    box.addEventListener('dragstart', (e) => e.preventDefault());
 
     // Sessão salva só entra no chat depois que o Supabase confirma o token.
     sb.auth.getSession().then(async ({ data }) => {
