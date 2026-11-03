@@ -944,7 +944,14 @@
       try {
         if (signup) {
           const username = $('usernameInput').value.trim().slice(0, 20);
-          const { data, error } = await sb.auth.signUp({ email, password, options: { data: { username } } });
+          const { data, error } = await sb.auth.signUp({
+            email,
+            password,
+            options: {
+              data: { username },
+              emailRedirectTo: 'https://interweb-irqf.onrender.com/',
+            },
+          });
           if (error) throw error;
           if (!data.session) {           // projeto exige confirmação de e-mail
             setMode(false);
