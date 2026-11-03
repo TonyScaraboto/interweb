@@ -671,6 +671,20 @@
       color: var(--accent-ink);
     }
 
+    .settings-note {
+      margin: 4px 0 0;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: var(--panel);
+      color: var(--ink);
+      font-size: .92rem;
+      line-height: 1.45;
+    }
+
+    .settings-note[hidden] {
+      display: none;
+    }
+
     @media (max-width: 760px) {
       body {
         align-items: stretch;
@@ -848,12 +862,13 @@
       </div>
       <button type="button" class="setting" id="notify" aria-label="Ativar avisos de mensagem" aria-pressed="false">
         <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5-6.71V4a2 2 0 1 0-4 0v.29A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z"/></svg></span>
-        <span><strong>Avisos</strong><small>Avise neste aparelho quando chegar uma mensagem.</small></span>
+        <span><strong>Avisos</strong><small id="notifyText">Toque para permitir avisos de mensagem.</small></span>
       </button>
       <button type="button" class="setting" id="installBtn">
         <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
         <span><strong>Tela de início</strong><small id="installText">Adicione o interweb à tela de início do aparelho.</small></span>
       </button>
+      <p id="settingsNote" class="settings-note" hidden></p>
     </section>
     <aside>
       <form id="searchForm">
@@ -1119,16 +1134,24 @@
 
     function syncNotifyButton() {
       const btn = $('notify');
-      if (!('Notification' in window)) {
-        btn.hidden = true;
-        return;
-      }
-      const on = Notification.permission === 'granted';
+      const on = 'Notification' in window && Notification.permission === 'granted';
       btn.hidden = false;
       btn.classList.toggle('on', on);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       btn.setAttribute('aria-label', on ? 'Avisos ativados' : 'Ativar avisos de mensagem');
+      const text = $('notifyText');
+      if (ios() && !standalone()) text.textContent = 'No iPhone, os avisos pedem permissão só depois de abrir pelo ícone da Tela de Início.';
+      else if (on) text.textContent = 'Avisos ativados neste aparelho.';
+      else text.textContent = 'Toque para permitir avisos de mensagem.';
     }
+
+    function settingsNote(text) {
+      const note = $('settingsNote');
+      note.hidden = !text;
+      note.textContent = text || '';
+    }
+
+    const ios = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
     async function notifyIncoming(m) {
       if (!m || m.from === myId || !('Notification' in window) || Notification.permission !== 'granted') return;
@@ -1146,19 +1169,36 @@
     }
 
     $('notify').onclick = async () => {
+      if (ios() && !standalone()) {
+        settingsNote('No iPhone o sino só funciona com o interweb na Tela de Início. Toque em Tela de início, siga os passos e abra o ícone novo, não esta aba do Safari.');
+        return;
+      }
       if (!('Notification' in window) || !('serviceWorker' in navigator)) {
-        hint('Este navegador não mostra avisos.');
+        settingsNote(ios()
+          ? 'Este iPhone ainda não liberou avisos. Use o iOS 16.4 ou mais novo e abra o interweb pelo ícone da Tela de Início.'
+          : 'Este navegador não mostra avisos.');
         return;
       }
-      if (Notification.permission === 'granted') return;
+      if (Notification.permission === 'granted') {
+        settingsNote('Avisos ativados. Eles chegam com o interweb aberto.');
+        return;
+      }
       if (Notification.permission === 'denied') {
-        hint('Os avisos estão bloqueados nas configurações do navegador.');
+        settingsNote(ios()
+          ? 'Os avisos estão bloqueados. Em Ajustes, Notificações, procure interweb e permita.'
+          : 'Os avisos estão bloqueados nas configurações do navegador.');
         return;
       }
-      const result = await Notification.requestPermission();
+      let result = 'default';
+      try {
+        result = await Notification.requestPermission();
+      } catch {
+        settingsNote('Não foi possível pedir permissão. Abra o interweb pelo ícone da Tela de Início.');
+        return;
+      }
       if (result === 'granted') await prepareNotifications();
       syncNotifyButton();
-      hint(result === 'granted' ? 'Avisos ativados. Eles chegam com o site aberto.' : '');
+      settingsNote(result === 'granted' ? 'Avisos ativados. Eles chegam com o interweb aberto.' : 'Os avisos não foram permitidos.');
     };
 
     function showSettings(on) {
@@ -1183,7 +1223,7 @@
       }
       $('installBtn').hidden = false;
       if (installEvent) text.textContent = 'Toque para colocar o interweb na tela de início.';
-      else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) text.textContent = 'No Safari, toque em Compartilhar e escolha Adicionar à Tela de Início.';
+      else if (ios()) text.textContent = 'Toque para ver o passo a passo no Safari.';
       else text.textContent = 'No menu do navegador, escolha Instalar aplicativo ou Adicionar à tela de início.';
     }
 
@@ -1200,11 +1240,20 @@
     $('settingsBtn').onclick = () => showSettings(!chatEl.classList.contains('settings'));
     $('settingsBack').onclick = () => showSettings(false);
     $('installBtn').onclick = async () => {
-      if (!installEvent) return;
-      installEvent.prompt();
-      await installEvent.userChoice;
-      installEvent = null;
-      syncInstall();
+      if (installEvent) {
+        installEvent.prompt();
+        const choice = await installEvent.userChoice;
+        installEvent = null;
+        syncInstall();
+        if (choice && choice.outcome === 'accepted') settingsNote('O interweb foi adicionado. Abra pelo ícone novo para ativar os avisos.');
+        return;
+      }
+      if (ios()) {
+        $('installText').textContent = 'Siga os passos abaixo no Safari.';
+        settingsNote('1. Toque em Compartilhar, o quadrado com a seta para cima, na barra do Safari. 2. Role a lista e toque em Adicionar à Tela de Início. 3. Toque em Adicionar. 4. Abra o interweb por esse ícone e ative os avisos.');
+        return;
+      }
+      settingsNote('Abra o menu do navegador e escolha Instalar aplicativo ou Adicionar à tela de início.');
     };
 
     function setComposer(on) {
