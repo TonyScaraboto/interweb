@@ -135,7 +135,7 @@
   </form>
 </section>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
 <script src="/config.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -282,8 +282,20 @@
     input.value = '';
   });
 
-  // Já tem sessão salva? Entra direto.
-  sb.auth.getSession().then(({ data }) => { if (data.session) startChat(); });
+  // Sessão salva só entra no chat depois que o Supabase confirma o token.
+  sb.auth.getSession().then(async ({ data }) => {
+    if (!data.session || active) return;
+    const savedToken = data.session.access_token;
+    const { data: userData, error } = await sb.auth.getUser();
+    if (active) return;
+    if (!error && userData.user) {
+      startChat();
+      return;
+    }
+    const { data: current } = await sb.auth.getSession();
+    if (active || current.session?.access_token !== savedToken) return;
+    await sb.auth.signOut({ scope: 'local' });
+  });
 </script>
 </body>
 </html>

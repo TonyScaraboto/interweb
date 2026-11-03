@@ -87,16 +87,20 @@ wss.on('connection', (ws) => {
 
     // Entrada na sala: exige token válido do Supabase
     if (data.type === 'join') {
-      if (users.has(ws)) return;
+      if (users.has(ws) || ws.authenticating) return;
+      ws.authenticating = true;
       const user = await authenticate(data.token).catch(() => null);
+      ws.authenticating = false;
+      if (ws.readyState !== 1 || users.has(ws)) return;
       if (!user) {
         ws.send(JSON.stringify({ type: 'auth_error' }));
         ws.close(4003, 'unauthorized');
         return;
       }
       clearTimeout(timer);
-      const first = !stillOnline(user.id);
       users.set(ws, user);
+      // Conta depois de registrar: duas abas que autenticam juntas não anunciam "entrou" duas vezes.
+      const first = [...users.values()].filter((u) => u.id === user.id).length === 1;
       ws.send(JSON.stringify({ type: 'welcome', name: user.name, history }));
       if (first) {
         const note = { type: 'system', text: `${user.name} entrou`, time: Date.now() };
@@ -136,4 +140,4 @@ wss.on('connection', (ws) => {
   });
 });
 
-server.listen(PORT, () => console.log(`interweb rodando em http://localhost:${PORT}`));
+server.listen(PORT, '0.0.0.0', () => console.log(`interweb rodando em http://localhost:${PORT}`));
