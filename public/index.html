@@ -10,6 +10,14 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icon-192.png">
   <title>interweb</title>
+  <script>
+    try {
+      var saved = Object.keys(localStorage).some(function (key) {
+        return key.indexOf('sb-') === 0 && key.slice(-11) === '-auth-token' && (localStorage.getItem(key) || '').indexOf('access_token') !== -1;
+      });
+      if (saved) document.documentElement.classList.add('restoring');
+    } catch (e) {}
+  </script>
   <style>
     :root {
       --bg: #eef2f8;
@@ -231,7 +239,12 @@
       grid-template-rows: auto 1fr auto;
     }
 
-    #chat.on {
+    html.restoring #login {
+      display: none;
+    }
+
+    #chat.on,
+    html.restoring #chat {
       display: grid;
     }
 
@@ -688,6 +701,14 @@
         grid-template-rows: auto 1fr auto;
       }
 
+      html.restoring #chat {
+        width: 100%;
+        height: 100dvh;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+
       header {
         padding-top: max(12px, env(safe-area-inset-top));
       }
@@ -927,6 +948,7 @@
 
     async function logout() {
       active = false;
+      document.documentElement.classList.remove('restoring');
       clearTimeout(timer);
       if (ws) ws.close();
       stopRecording(true);
@@ -1600,19 +1622,35 @@
     box.addEventListener('copy', (e) => e.preventDefault());
     box.addEventListener('dragstart', (e) => e.preventDefault());
 
-    // Sessão salva só entra no chat depois que o Supabase confirma o token.
+    function hasSavedSession() {
+      try {
+        return Object.keys(localStorage).some((key) => key.startsWith('sb-') && key.endsWith('-auth-token') && (localStorage.getItem(key) || '').includes('access_token'));
+      } catch {
+        return false;
+      }
+    }
+
+    // Sessão salva entra direto no chat. O login só aparece se o token não valer.
+    if (hasSavedSession()) startChat();
+
     sb.auth.getSession().then(async ({ data }) => {
-      if (!data.session || active) return;
+      if (!data.session) {
+        if (active) await logout();
+        return;
+      }
       const savedToken = data.session.access_token;
       const { data: userData, error } = await sb.auth.getUser();
-      if (active) return;
       if (!error && userData.user) {
-        startChat();
+        if (!active) startChat();
+        return;
+      }
+      if (error && /fetch|network|Failed to fetch/i.test(error.message || '')) {
+        if (!active) startChat();
         return;
       }
       const { data: current } = await sb.auth.getSession();
-      if (active || current.session?.access_token !== savedToken) return;
-      await sb.auth.signOut({ scope: 'local' });
+      if (current.session?.access_token !== savedToken) return;
+      await logout();
     });
   </script>
 </body>
