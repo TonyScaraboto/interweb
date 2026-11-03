@@ -5,8 +5,9 @@ const http = require('http');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const { createClient } = require('@supabase/supabase-js');
+const webpush = require('web-push');
 
-const { SUPABASE_URL, SUPABASE_ANON_KEY } = process.env;
+const { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env;
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   console.error('Faltam SUPABASE_URL e SUPABASE_ANON_KEY. Copie .env.example para .env e preencha.');
   process.exit(1);
@@ -30,7 +31,7 @@ const app = express();
 // A URL e a chave "anon" são públicas por design; o frontend precisa delas.
 app.get('/config.js', (_req, res) => {
   res.type('application/javascript').send(
-    `window.INTERWEB_CONFIG = ${JSON.stringify({ url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY })};`
+    `window.INTERWEB_CONFIG = ${JSON.stringify({ url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY, vapidKey: VAPID_PUBLIC_KEY || '' })};`
   );
 });
 app.use(express.static(path.join(__dirname, 'public')));
@@ -76,6 +77,43 @@ function sendTo(id, data) {
 }
 
 const stillOnline = (id) => socketsOf(id).length > 0;
+
+const pushEnabled = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+if (pushEnabled) {
+  webpush.setVapidDetails(VAPID_SUBJECT || 'https://interweb-irqf.onrender.com', VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+}
+
+function previewBody(kind, body) {
+  if (kind === 'image') return 'Foto';
+  if (kind === 'audio') return 'Áudio';
+  if (kind === 'video') return 'Vídeo';
+  return body;
+}
+
+async function pushOffline(user, otherId, notice) {
+  if (!pushEnabled || stillOnline(otherId)) return;
+  try {
+    const { data, error } = await user.db.rpc('friend_push_subscriptions', { other_id: otherId });
+    if (error || !Array.isArray(data) || !data.length) return;
+    await Promise.all(data.map(async (row) => {
+      if (!row?.endpoint || !row.p256dh || !row.auth) return;
+      try {
+        await webpush.sendNotification(
+          { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
+          JSON.stringify(notice),
+          { TTL: 60 * 60 * 12 },
+        );
+      } catch (err) {
+        const code = err && err.statusCode;
+        if (code === 404 || code === 410) {
+          await user.db.rpc('drop_push_endpoint', { target: row.endpoint });
+        }
+      }
+    }));
+  } catch (err) {
+    console.error('push', err && err.message ? err.message : err);
+  }
+}
 
 function isMissing(error) {
   return error?.code === '42P01'
@@ -456,6 +494,11 @@ async function sendMessage(user, otherId, text, kind, mediaPath) {
     kind: safeKind,
     mediaPath: safeKind === 'text' ? '' : mediaPath,
     time: Date.parse(data.created_at),
+  });
+  await pushOffline(user, otherId, {
+    title: user.name,
+    body: previewBody(safeKind, body) || 'Nova mensagem',
+    from: user.id,
   });
 }
 

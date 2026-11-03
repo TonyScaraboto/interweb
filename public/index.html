@@ -908,6 +908,8 @@
     const unread = new Set();
     const pendingLive = [];
     let pendingNotice = '';
+    const openedFrom = new URLSearchParams(location.search).get('aviso');
+    if (openedFrom) pendingNotice = openedFrom;
     const narrow = () => matchMedia('(max-width: 760px)').matches;
 
     const fmt = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -1126,6 +1128,50 @@
       return navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null);
     }
 
+    function vapidKeyBytes(key) {
+      const pad = '='.repeat((4 - (key.length % 4)) % 4);
+      const raw = atob(`${key}${pad}`.replace(/-/g, '+').replace(/_/g, '/'));
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+      return bytes;
+    }
+
+    async function subscribePush() {
+      if (!myId || !INTERWEB_CONFIG.vapidKey) return 'missing';
+      if (!('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return 'missing';
+      const reg = await prepareNotifications();
+      if (!reg || !reg.pushManager) return 'unsupported';
+      try {
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: vapidKeyBytes(INTERWEB_CONFIG.vapidKey),
+          });
+        }
+        const json = sub.toJSON();
+        if (!json.endpoint || !json.keys || !json.keys.p256dh || !json.keys.auth) return 'failed';
+        const { error } = await sb.from('push_subscriptions').upsert({
+          user_id: myId,
+          endpoint: json.endpoint,
+          p256dh: json.keys.p256dh,
+          auth: json.keys.auth,
+        }, { onConflict: 'endpoint' });
+        return error ? 'database' : 'saved';
+      } catch (error) {
+        const message = String(error && error.message || '');
+        if (message.includes('push service') || message.includes('not supported')) return 'unsupported';
+        return 'failed';
+      }
+    }
+
+    function pushNote(result) {
+      if (result === 'saved') return 'Avisos ativados. A mensagem chega mesmo com o aplicativo fechado.';
+      if (result === 'unsupported') return 'Este navegador não entrega avisos com o aplicativo fechado. No Android, abra o interweb pelo Chrome, pelo ícone da tela inicial.';
+      if (result === 'database') return 'A permissão foi dada, mas o registro ainda não existe. Rode de novo o arquivo supabase/schema.sql no SQL Editor.';
+      return 'A permissão foi dada, mas este aparelho ainda não foi registrado. Abra o interweb de novo pelo ícone.';
+    }
+
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data && event.data.type === 'notification-open') openFromNotice(event.data.from);
@@ -1141,7 +1187,7 @@
       btn.setAttribute('aria-label', on ? 'Avisos ativados' : 'Ativar avisos de mensagem');
       const text = $('notifyText');
       if (ios() && !standalone()) text.textContent = 'No iPhone, os avisos pedem permissão só depois de abrir pelo ícone da Tela de Início.';
-      else if (on) text.textContent = 'Avisos ativados neste aparelho.';
+      else if (on) text.textContent = 'Avisos ativados. A mensagem chega mesmo com o aplicativo fechado.';
       else text.textContent = 'Toque para permitir avisos de mensagem.';
     }
 
@@ -1180,7 +1226,7 @@
         return;
       }
       if (Notification.permission === 'granted') {
-        settingsNote('Avisos ativados. Eles chegam com o interweb aberto.');
+        settingsNote(pushNote(await subscribePush()));
         return;
       }
       if (Notification.permission === 'denied') {
@@ -1196,9 +1242,13 @@
         settingsNote('Não foi possível pedir permissão. Abra o interweb pelo ícone da Tela de Início.');
         return;
       }
-      if (result === 'granted') await prepareNotifications();
+      if (result === 'granted') {
+        syncNotifyButton();
+        settingsNote(pushNote(await subscribePush()));
+        return;
+      }
       syncNotifyButton();
-      settingsNote(result === 'granted' ? 'Avisos ativados. Eles chegam com o interweb aberto.' : 'Os avisos não foram permitidos.');
+      settingsNote('Os avisos não foram permitidos.');
     };
 
     function showSettings(on) {
@@ -1474,6 +1524,7 @@
         if (m.type === 'welcome') {
           myName = m.name;
           myId = m.id;
+          subscribePush();
           if (!currentId) showThread([]);
         } else if (m.type === 'roster') {
           friends = m.friends || [];

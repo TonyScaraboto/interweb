@@ -208,3 +208,68 @@ create policy "chat media read participants" on storage.objects
       )
     )
   );
+
+-- Aviso no aparelho mesmo com o interweb fechado. O servidor só lê o destino de um amigo aceito.
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+
+alter table public.push_subscriptions enable row level security;
+
+drop policy if exists "push own" on public.push_subscriptions;
+create policy "push own" on public.push_subscriptions
+  for all to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+
+create or replace function public.friend_push_subscriptions(other_id uuid)
+returns table (endpoint text, p256dh text, auth text)
+language sql
+security definer
+set search_path = public
+as $$
+  select s.endpoint, s.p256dh, s.auth
+  from public.push_subscriptions s
+  where s.user_id = other_id
+    and exists (
+      select 1 from public.friendships f
+      where f.status = 'accepted'
+        and (
+          (f.requester = auth.uid() and f.addressee = other_id)
+          or (f.addressee = auth.uid() and f.requester = other_id)
+        )
+    );
+$$;
+
+create or replace function public.drop_push_endpoint(target text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.push_subscriptions
+  where endpoint = target
+    and (
+      user_id = auth.uid()
+      or exists (
+        select 1 from public.friendships f
+        where f.status = 'accepted'
+          and (
+            (f.requester = auth.uid() and f.addressee = push_subscriptions.user_id)
+            or (f.addressee = auth.uid() and f.requester = push_subscriptions.user_id)
+          )
+      )
+    );
+end;
+$$;
+
+revoke all on function public.friend_push_subscriptions(uuid) from public;
+grant execute on function public.friend_push_subscriptions(uuid) to authenticated;
+revoke all on function public.drop_push_endpoint(text) from public;
+grant execute on function public.drop_push_endpoint(text) to authenticated;

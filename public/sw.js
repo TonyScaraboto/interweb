@@ -3,6 +3,18 @@ self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim(
 
 self.addEventListener('fetch', () => {});
 
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = {}; }
+  const title = data.title || 'interweb';
+  const from = data.from || '';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || 'Nova mensagem',
+    tag: from || 'interweb',
+    data: { from },
+  }));
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const from = event.notification.data && event.notification.data.from;
