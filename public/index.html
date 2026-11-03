@@ -1073,7 +1073,6 @@
     function setThread(person, loading) {
       currentId = person ? person.id : '';
       if (person) unread.delete(person.id);
-      const opening = !!person && narrow() && !chatEl.classList.contains('thread');
       chatEl.classList.toggle('thread', !!person && narrow());
       $('peer').textContent = person ? person.username : 'Escolha um amigo';
       setComposer(!!person && !loading);
@@ -1081,7 +1080,6 @@
         ? 'Carregando conversa…'
         : person ? `Mensagem para ${person.username}` : 'Escolha um amigo para conversar';
       if (loading) showLoading();
-      if (opening && !loading) requestAnimationFrame(() => $('msgInput').focus());
       renderPeople();
     }
 
@@ -1396,7 +1394,7 @@
         if (!history.some((saved) => sameMessage(saved, item))) addMessage(item);
       });
       if (live.length) box.querySelector('.sys')?.remove();
-      $('msgInput').focus();
+      if (!narrow()) $('msgInput').focus();
     }
 
     function startChat() {
