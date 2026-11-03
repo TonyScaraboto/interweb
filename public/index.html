@@ -321,7 +321,59 @@
       margin-top: 6px;
       border-radius: 8px;
       background: #000;
+      object-fit: cover;
       -webkit-user-drag: none;
+    }
+
+    img.media {
+      cursor: pointer;
+    }
+
+    #fileInput {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+    }
+
+    #viewer {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 56px 16px 16px;
+      background: rgba(8, 12, 20, .94);
+    }
+
+    #viewer[hidden] {
+      display: none;
+    }
+
+    #viewer img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      -webkit-user-drag: none;
+    }
+
+    #viewerClose {
+      position: absolute;
+      top: calc(12px + env(safe-area-inset-top));
+      right: 12px;
+      min-height: 44px;
+      padding: 0 16px;
+      border: 0;
+      border-radius: 999px;
+      background: #fff;
+      color: #172033;
+      font: inherit;
+      font-weight: 700;
     }
 
     audio.media {
@@ -884,7 +936,7 @@
     </aside>
     <div id="messages" aria-live="polite"></div>
     <form id="msgForm">
-      <input id="fileInput" type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/*">
+      <input id="fileInput" type="file" accept="image/*,video/*,audio/*" tabindex="-1" aria-hidden="true">
       <button type="button" class="tool" id="attach" disabled aria-label="Enviar foto, vídeo ou áudio">+</button>
       <input id="msgInput" maxlength="500" placeholder="Escolha um amigo para conversar" autocomplete="off" aria-label="Mensagem" disabled>
       <button type="button" class="tool" id="mic" disabled aria-label="Gravar áudio"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></button>
@@ -895,6 +947,10 @@
   <div id="msgMenu" hidden role="menu">
     <button type="button" id="hideMsg" role="menuitem">Apagar</button>
   </div>
+  <div id="viewer" hidden>
+    <button type="button" id="viewerClose">Fechar</button>
+    <img id="viewerImg" alt="Foto" draggable="false">
+  </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
   <script src="/config.js"></script>
@@ -903,6 +959,7 @@
     const loginEl = $('login'), chatEl = $('chat'), box = $('messages'), statusEl = $('status');
     const sb = supabase.createClient(INTERWEB_CONFIG.url, INTERWEB_CONFIG.anonKey);
     let ws, myName = '', myId = '', retry = 0, signup = false, active = false, timer, currentId = '';
+    let connecting = false;
     let friends = [], incoming = [], outgoing = [], online = [], results = [];
     let openTicket = 0, threadReady = false;
     const unread = new Set();
@@ -974,9 +1031,12 @@
       active = false;
       document.documentElement.classList.remove('restoring');
       clearTimeout(timer);
-      if (ws) ws.close();
+      if (ws && ws.readyState === 1) {
+        try { ws.send(JSON.stringify({ type: 'logout' })); } catch { /* a conta segue para a tela de entrada */ }
+      }
       stopRecording(true);
       await sb.auth.signOut();
+      if (ws) ws.close();
       chatEl.classList.remove('on', 'thread');
       loginEl.style.display = '';
       $('passInput').value = '';
@@ -1144,7 +1204,8 @@
     }
 
     async function subscribePush() {
-      if (!myId || !INTERWEB_CONFIG.vapidKey) return 'missing';
+      if (!myId) return 'failed';
+      if (!INTERWEB_CONFIG.vapidKey) return 'server';
       if (!('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return 'missing';
       const reg = await prepareNotifications();
       if (!reg || !reg.pushManager) return 'unsupported';
@@ -1174,6 +1235,7 @@
 
     function pushNote(result) {
       if (result === 'saved') return 'Avisos ativados. A mensagem chega mesmo com o aplicativo fechado.';
+      if (result === 'server') return 'O aviso com o aplicativo fechado ainda não está ativo no servidor publicado.';
       if (result === 'unsupported') return 'Este navegador não entrega avisos com o aplicativo fechado. No Android, abra o interweb pelo Chrome, pelo ícone da tela inicial.';
       if (result === 'database') return 'A permissão foi dada, mas o registro ainda não existe. Rode de novo o arquivo supabase/schema.sql no SQL Editor.';
       return 'A permissão foi dada, mas este aparelho ainda não foi registrado. Abra o interweb de novo pelo ícone.';
@@ -1209,7 +1271,7 @@
     async function notifyIncoming(m) {
       if (!m || m.from === myId || !('Notification' in window) || Notification.permission !== 'granted') return;
       const onThisChat = document.visibilityState === 'visible' && m.from === currentId && threadReady && (!narrow() || chatEl.classList.contains('thread'));
-      if (onThisChat) return;
+      if (onThisChat || (document.visibilityState !== 'visible' && INTERWEB_CONFIG.vapidKey)) return;
       const reg = await prepareNotifications();
       if (!reg) return;
       const body = previewText(m) || 'Nova mensagem';
@@ -1360,6 +1422,7 @@
       el.draggable = false;
       el.setAttribute('draggable', 'false');
       if (alt) el.alt = alt;
+      if (tag === 'img') el.addEventListener('click', () => openViewer(el.currentSrc || el.src));
       if (tag !== 'img') {
         el.controls = true;
         el.controlsList = 'nodownload noplaybackrate';
@@ -1371,9 +1434,30 @@
       return el;
     }
 
+    function openViewer(url) {
+      if (suppressViewer) {
+        suppressViewer = false;
+        return;
+      }
+      if (!url) return;
+      closeMsgMenu();
+      $('viewerImg').src = url;
+      $('viewer').hidden = false;
+    }
+
+    function closeViewer() {
+      $('viewer').hidden = true;
+      $('viewerImg').removeAttribute('src');
+    }
+
+    $('viewerClose').onclick = (e) => { e.stopPropagation(); closeViewer(); };
+    $('viewer').onclick = (e) => { if (e.target.id === 'viewer') closeViewer(); };
+    $('viewerImg').addEventListener('contextmenu', (e) => e.preventDefault());
+
     let menuTarget = null;
     let pressTimer = 0;
     let pressPoint = null;
+    let suppressViewer = false;
 
     function closeMsgMenu() {
       $('msgMenu').hidden = true;
@@ -1422,7 +1506,9 @@
       if (!msg || !msg.dataset.id) return;
       pressPoint = { x: e.clientX, y: e.clientY, msg };
       clearTimeout(pressTimer);
+      suppressViewer = false;
       pressTimer = setTimeout(() => {
+        suppressViewer = true;
         if (pressPoint) openMsgMenu(pressPoint.x, pressPoint.y, pressPoint.msg);
       }, 450);
     });
@@ -1451,7 +1537,9 @@
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeMsgMenu();
+      if (e.key !== 'Escape') return;
+      if (!$('viewer').hidden) closeViewer();
+      closeMsgMenu();
     });
 
     function showLoading() {
@@ -1513,11 +1601,17 @@
     }
 
     async function connect() {
-      if (!active) return;
+      if (!active || connecting) return;
+      if (ws && ws.readyState < 2) return;
+      connecting = true;
       const { data } = await sb.auth.getSession();
-      if (!data.session) return logout();
+      if (!data.session) {
+        connecting = false;
+        return logout();
+      }
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       ws = new WebSocket(`${proto}://${location.host}`);
+      connecting = false;
 
       ws.onopen = () => {
         retry = 0;
@@ -1588,9 +1682,7 @@
           statusEl.className = 'off';
           return;
         }
-        statusEl.textContent = 'desconectado. Tentando reconectar…';
-        statusEl.className = 'off';
-        timer = setTimeout(connect, Math.min(1000 * ++retry, 5000));
+        timer = setTimeout(connect, Math.min(500 * ++retry, 5000));
       };
     }
 
@@ -1612,6 +1704,8 @@
 
     const MEDIA_TYPES = {
       'image/jpeg': ['image', 'jpg', 8],
+      'image/jpg': ['image', 'jpg', 8],
+      'image/pjpeg': ['image', 'jpg', 8],
       'image/png': ['image', 'png', 8],
       'image/webp': ['image', 'webp', 8],
       'image/gif': ['image', 'gif', 8],
@@ -1628,6 +1722,38 @@
       'audio/aac': ['audio', 'aac', 10],
     };
 
+    const EXT_TYPES = {
+      jpg: ['image', 'jpg', 8, 'image/jpeg'],
+      jpeg: ['image', 'jpg', 8, 'image/jpeg'],
+      png: ['image', 'png', 8, 'image/png'],
+      webp: ['image', 'webp', 8, 'image/webp'],
+      gif: ['image', 'gif', 8, 'image/gif'],
+      mp4: ['video', 'mp4', 25, 'video/mp4'],
+      webm: ['video', 'webm', 25, 'video/webm'],
+      mov: ['video', 'mov', 25, 'video/quicktime'],
+      mp3: ['audio', 'mp3', 10, 'audio/mpeg'],
+      m4a: ['audio', 'm4a', 10, 'audio/mp4'],
+      ogg: ['audio', 'ogg', 10, 'audio/ogg'],
+      wav: ['audio', 'wav', 10, 'audio/wav'],
+      aac: ['audio', 'aac', 10, 'audio/aac'],
+    };
+
+    function mediaSpec(file) {
+      const mime = (file.type || '').split(';')[0].trim().toLowerCase();
+      const ext = ((file.name || '').split('.').pop() || '').toLowerCase();
+      if (mime === 'image/heic' || mime === 'image/heif' || ext === 'heic' || ext === 'heif') return { heic: true };
+      const known = MEDIA_TYPES[mime];
+      if (known) {
+        const contentType = mime === 'image/jpg' || mime === 'image/pjpeg' ? 'image/jpeg' : mime;
+        return { spec: known, contentType };
+      }
+      if (!mime || mime === 'application/octet-stream') {
+        const byExt = EXT_TYPES[ext];
+        if (byExt) return { spec: byExt.slice(0, 3), contentType: byExt[3] };
+      }
+      return null;
+    }
+
     function threadNote(text) {
       hint(text);
       if (!currentId) return;
@@ -1641,13 +1767,16 @@
     async function uploadMedia(file) {
       if (!currentId || !threadReady || !myId) return;
       const target = currentId;
-      const mime = (file.type || '').split(';')[0].trim().toLowerCase();
-      const spec = MEDIA_TYPES[mime];
-      if (!spec) {
+      const picked = mediaSpec(file);
+      if (!picked) {
         threadNote('Use foto (JPG, PNG, WEBP, GIF), vídeo (MP4, WEBM) ou áudio.');
         return;
       }
-      const [kind, ext, maxMb] = spec;
+      if (picked.heic) {
+        threadNote('Este aparelho salvou a foto em HEIC. Escolha uma foto JPG ou PNG.');
+        return;
+      }
+      const [kind, ext, maxMb] = picked.spec;
       if (file.size > maxMb * 1024 * 1024) {
         threadNote(`Esse arquivo passa de ${maxMb} MB.`);
         return;
@@ -1655,7 +1784,7 @@
       const path = `${myId}/${crypto.randomUUID()}.${ext}`;
       setComposer(false);
       $('msgInput').placeholder = 'Enviando…';
-      const { error } = await sb.storage.from('chat-media').upload(path, file, { contentType: mime, upsert: false });
+      const { error } = await sb.storage.from('chat-media').upload(path, file, { contentType: picked.contentType, upsert: false });
       const stillHere = currentId === target && threadReady;
       if (stillHere) {
         setComposer(true);
@@ -1721,9 +1850,27 @@
       $('mic').classList.add('rec');
     };
 
+    function resumeConnection() {
+      if (document.visibilityState !== 'visible' || !active) return;
+      if (!ws || ws.readyState > 1) {
+        clearTimeout(timer);
+        retry = 0;
+        connect();
+      }
+    }
+
+    setInterval(() => {
+      if (active && ws && ws.readyState === 1) {
+        try { ws.send(JSON.stringify({ type: 'ping' })); } catch { /* a conta continua aberta */ }
+      }
+    }, 25000);
+
     document.addEventListener('visibilitychange', () => {
       chatEl.classList.toggle('concealed', document.visibilityState !== 'visible');
+      resumeConnection();
     });
+    document.addEventListener('resume', resumeConnection);
+    window.addEventListener('pageshow', resumeConnection);
     box.addEventListener('copy', (e) => e.preventDefault());
     box.addEventListener('dragstart', (e) => e.preventDefault());
 

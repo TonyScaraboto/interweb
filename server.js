@@ -40,6 +40,7 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: MAX_PAYLOAD });
 
 const users = new Map(); // ws -> { id, name, token, db, social }
+const signedIn = new Map(); // id -> user, só sai no botão Sair
 
 const clean = (s, max) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, max);
 const send = (ws, data) => { if (ws.readyState === 1) ws.send(JSON.stringify(data)); };
@@ -76,7 +77,7 @@ function sendTo(id, data) {
   for (const sock of socketsOf(id)) if (sock.readyState === 1) sock.send(raw);
 }
 
-const stillOnline = (id) => socketsOf(id).length > 0;
+const stillOnline = (id) => signedIn.has(id);
 
 const pushEnabled = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
 if (pushEnabled) {
@@ -91,7 +92,7 @@ function previewBody(kind, body) {
 }
 
 async function pushOffline(user, otherId, notice) {
-  if (!pushEnabled || stillOnline(otherId)) return;
+  if (!pushEnabled) return;
   try {
     const { data, error } = await user.db.rpc('friend_push_subscriptions', { other_id: otherId });
     if (error || !Array.isArray(data) || !data.length) return;
@@ -549,6 +550,7 @@ wss.on('connection', (ws) => {
       }
       clearTimeout(timer);
       users.set(ws, user);
+      signedIn.set(user.id, user);
       try {
         await ensureProfile(user.db, user);
         await pushRoster(user);
@@ -564,7 +566,14 @@ wss.on('connection', (ws) => {
     if (!user) return;
 
     try {
-      if (data.type === 'search') {
+      if (data.type === 'ping') {
+        send(ws, { type: 'pong' });
+      } else if (data.type === 'logout') {
+        users.delete(ws);
+        if (!socketsOf(user.id).length) signedIn.delete(user.id);
+        await refreshFriends(user);
+        if (ws.readyState === 1) ws.close();
+      } else if (data.type === 'search') {
         if (!limited(ws, 'search')) await searchUsers(ws, user, data.query);
       } else if (data.type === 'friend_request') {
         if (!limited(ws, 'friend_request')) await addFriend(user, data.userId);
@@ -590,8 +599,6 @@ wss.on('connection', (ws) => {
     const user = users.get(ws);
     if (!user) return;
     users.delete(ws);
-    if (stillOnline(user.id)) return;
-    refreshFriends(user).catch(() => {});
   });
 });
 

@@ -4,15 +4,19 @@ self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim(
 self.addEventListener('fetch', () => {});
 
 self.addEventListener('push', (event) => {
-  let data = {};
-  try { data = event.data ? event.data.json() : {}; } catch { data = {}; }
-  const title = data.title || 'interweb';
-  const from = data.from || '';
-  event.waitUntil(self.registration.showNotification(title, {
-    body: data.body || 'Nova mensagem',
-    tag: from || 'interweb',
-    data: { from },
-  }));
+  event.waitUntil((async () => {
+    let data = {};
+    try { data = event.data ? event.data.json() : {}; } catch { data = {}; }
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (windows.some((client) => client.visibilityState === 'visible')) return;
+    const from = data.from || '';
+    await self.registration.showNotification(data.title || 'interweb', {
+      body: data.body || 'Nova mensagem',
+      tag: from || 'interweb',
+      icon: '/icon-192.png',
+      data: { from },
+    });
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {
