@@ -49,7 +49,7 @@ alter table public.direct_messages add constraint direct_messages_payload_check 
   or (kind in ('image', 'audio', 'video') and media_path is not null)
 );
 
--- Mensagem apagada some só para quem apertou. A outra pessoa continua vendo.
+-- Apagar remove a linha para os dois. Ocultações antigas continuam valendo só para quem apertou.
 create table if not exists public.message_hides (
   user_id uuid not null references public.profiles (id) on delete cascade,
   message_id uuid not null references public.direct_messages (id) on delete cascade,
@@ -94,6 +94,11 @@ create policy "friendships delete involved" on public.friendships
 drop policy if exists "dm read own" on public.direct_messages;
 create policy "dm read own" on public.direct_messages
   for select to authenticated using (sender = auth.uid() or recipient = auth.uid());
+
+drop policy if exists "dm delete participant" on public.direct_messages;
+create policy "dm delete participant" on public.direct_messages
+  for delete to authenticated
+  using (sender = auth.uid() or recipient = auth.uid());
 
 drop policy if exists "hides own" on public.message_hides;
 create policy "hides own" on public.message_hides
@@ -172,6 +177,21 @@ create policy "chat media upload own" on storage.objects
   with check (
     bucket_id = 'chat-media'
     and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "chat media delete participants" on storage.objects;
+create policy "chat media delete participants" on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'chat-media'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or exists (
+        select 1 from public.direct_messages m
+        where m.media_path = name
+          and (m.sender = auth.uid() or m.recipient = auth.uid())
+      )
+    )
   );
 
 drop policy if exists "chat media read participants" on storage.objects;

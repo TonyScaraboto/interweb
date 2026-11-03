@@ -362,23 +362,45 @@ async function openThread(ws, user, otherId, ticket) {
 
 async function hideMessage(ws, user, messageId) {
   if (!UUID.test(messageId)) return;
-  const { data, error } = await user.db
+  let { data, error } = await user.db
     .from('direct_messages')
-    .select('id, sender, recipient')
+    .select('id, sender, recipient, media_path')
     .eq('id', messageId)
     .maybeSingle();
+  if (error && missingColumn(error)) {
+    ({ data, error } = await user.db
+      .from('direct_messages')
+      .select('id, sender, recipient')
+      .eq('id', messageId)
+      .maybeSingle());
+  }
   if (error) throw error;
   if (!data || (data.sender !== user.id && data.recipient !== user.id)) {
     send(ws, { type: 'notice', text: 'Não foi possível apagar esta mensagem.' });
     return;
   }
-  const { error: hideError } = await user.db.from('message_hides').upsert(
-    { user_id: user.id, message_id: messageId },
-    { onConflict: 'user_id,message_id' }
-  );
-  if (hideError) throw hideError;
-  sendTo(user.id, { type: 'message_hidden', id: messageId });
+  if (data.media_path) {
+    const { error: storageError } = await user.db.storage.from('chat-media').remove([data.media_path]);
+    if (storageError) console.error(storageError.message || storageError);
+  }
+  const { error: delError } = await user.db.from('direct_messages').delete().eq('id', messageId);
+  if (delError) throw delError;
+  const { data: still, error: stillError } = await user.db
+    .from('direct_messages')
+    .select('id')
+    .eq('id', messageId)
+    .maybeSingle();
+  if (stillError) throw stillError;
+  if (still) {
+    send(ws, { type: 'notice', text: 'Não foi possível apagar esta mensagem no banco. Rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
+    return;
+  }
+  sendTo(data.sender, { type: 'message_hidden', id: messageId });
+  if (data.recipient !== data.sender) sendTo(data.recipient, { type: 'message_hidden', id: messageId });
   await pushRoster(user);
+  const otherId = data.sender === user.id ? data.recipient : data.sender;
+  const peer = [...users.values()].find((u) => u.id === otherId);
+  if (peer) await pushRoster(peer);
 }
 
 async function sendMessage(user, otherId, text, kind, mediaPath) {
