@@ -179,6 +179,25 @@
       color: var(--ink);
     }
 
+    #notify {
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      color: var(--ink);
+    }
+
+    #notify.on {
+      color: var(--accent);
+    }
+
+    #notify svg {
+      display: block;
+    }
+
     /* Chat */
     #chat {
       display: none;
@@ -621,6 +640,11 @@
         padding: 8px 12px;
       }
 
+      #notify {
+        width: 44px;
+        height: 44px;
+      }
+
       #authBtn,
       .tabs button {
         min-height: 44px;
@@ -680,7 +704,7 @@
       <button type="button" id="back">Amigos</button>
       <span class="logo">inter<b>web</b></span>
       <span id="peer">Escolha um amigo</span>
-      <span class="right"><span id="status">conectando…</span><button type="button" id="logout">Sair</button></span>
+      <span class="right"><span id="status">conectando…</span><button type="button" id="notify" aria-label="Ativar avisos de mensagem" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5-6.71V4a2 2 0 1 0-4 0v.29A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z"/></svg></button><button type="button" id="logout">Sair</button></span>
     </header>
     <aside>
       <form id="searchForm">
@@ -920,6 +944,53 @@
       return m.text || '';
     }
 
+    function syncNotifyButton() {
+      const btn = $('notify');
+      if (!('Notification' in window)) {
+        btn.hidden = true;
+        return;
+      }
+      const on = Notification.permission === 'granted';
+      btn.hidden = false;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.setAttribute('aria-label', on ? 'Avisos ativados' : 'Ativar avisos de mensagem');
+    }
+
+    function notifyIncoming(m) {
+      if (!m || m.from === myId || !('Notification' in window) || Notification.permission !== 'granted') return;
+      const onThisChat = document.visibilityState === 'visible' && m.from === currentId && threadReady && (!narrow() || chatEl.classList.contains('thread'));
+      if (onThisChat) return;
+      const body = previewText(m) || 'Nova mensagem';
+      let note;
+      try {
+        note = new Notification(m.name || 'interweb', { body, tag: m.from || 'interweb', renotify: true });
+      } catch {
+        return;
+      }
+      note.onclick = () => {
+        window.focus();
+        const person = friends.find((f) => f.id === m.from);
+        if (person) openChat({ id: person.id, username: person.username });
+        note.close();
+      };
+    }
+
+    $('notify').onclick = async () => {
+      if (!('Notification' in window)) {
+        hint('Este navegador não mostra avisos.');
+        return;
+      }
+      if (Notification.permission === 'granted') return;
+      if (Notification.permission === 'denied') {
+        hint('Os avisos estão bloqueados nas configurações do navegador.');
+        return;
+      }
+      const result = await Notification.requestPermission();
+      syncNotifyButton();
+      hint(result === 'granted' ? 'Avisos ativados. Eles chegam com o site aberto.' : '');
+    };
+
     function setComposer(on) {
       $('msgInput').disabled = !on;
       $('attach').disabled = !on;
@@ -1114,6 +1185,7 @@
       loginEl.style.display = 'none';
       chatEl.classList.add('on');
       active = true; retry = 0;
+      syncNotifyButton();
       connect();
     }
 
@@ -1167,6 +1239,7 @@
             renderPeople();
             if (!narrow() || !chatEl.classList.contains('thread')) hint(`Nova mensagem de ${m.name}.`);
           } else renderPeople();
+          notifyIncoming(m);
         } else if (m.type === 'message_hidden') {
           forgetMessage(m.id);
         } else if (m.type === 'notice') {
