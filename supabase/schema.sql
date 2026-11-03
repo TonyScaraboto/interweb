@@ -7,6 +7,8 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 
+alter table public.profiles add column if not exists connected boolean not null default true;
+
 create unique index if not exists profiles_username_lower on public.profiles (lower(username));
 
 create table if not exists public.friendships (

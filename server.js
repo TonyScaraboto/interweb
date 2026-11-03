@@ -246,6 +246,25 @@ function validMediaPath(userId, kind, mediaPath) {
   return !!match && match[1] === userId && MEDIA_EXT[kind].includes(match[3].toLowerCase());
 }
 
+async function signMany(db, paths) {
+  const unique = [...new Set(paths.filter(Boolean))];
+  const signed = new Map();
+  if (!unique.length) return signed;
+  const { data, error } = await db.storage.from('chat-media').createSignedUrls(unique, 1800);
+  if (error || !Array.isArray(data)) {
+    await Promise.all(unique.map(async (path) => {
+      const url = await signMedia(db, path);
+      if (url) signed.set(path, url);
+    }));
+    return signed;
+  }
+  for (const item of data) {
+    const url = item && (item.signedUrl || item.signedURL);
+    if (item?.path && url) signed.set(item.path, url);
+  }
+  return signed;
+}
+
 async function signMedia(db, mediaPath) {
   if (!mediaPath) return '';
   const { data, error } = await db.storage.from('chat-media').createSignedUrl(mediaPath, 1800);
@@ -254,25 +273,49 @@ async function signMedia(db, mediaPath) {
 }
 
 async function deliverMessage(user, otherId, message) {
-  const mine = { ...message, mediaUrl: await signMedia(user.db, message.mediaPath) };
+  const peer = [...users.values()].find((u) => u.id === otherId);
+  const [mineUrl, theirUrl] = await Promise.all([
+    signMedia(user.db, message.mediaPath),
+    peer ? signMedia(peer.db, message.mediaPath) : '',
+  ]);
+  const mine = { ...message, mediaUrl: mineUrl };
   delete mine.mediaPath;
   sendTo(user.id, mine);
-  const peer = [...users.values()].find((u) => u.id === otherId);
   if (!peer) return;
-  const theirs = { ...message, mediaUrl: await signMedia(peer.db, message.mediaPath) };
+  const theirs = { ...message, mediaUrl: theirUrl };
   delete theirs.mediaPath;
   sendTo(otherId, theirs);
+}
+
+async function markConnected(user, connected) {
+  const { error } = await user.db.from('profiles').update({ connected }).eq('id', user.id);
+  if (error && error.code !== '42703' && error.code !== 'PGRST204') console.error('connected', error.message || error);
+}
+
+async function accountConnected(db, ids) {
+  if (!ids.length) return new Set();
+  const { data, error } = await db.from('profiles').select('id, connected').in('id', ids);
+  if (error) {
+    if (error.code === '42703' || error.code === 'PGRST204') return null;
+    throw error;
+  }
+  return new Set((data || []).filter((row) => row.connected !== false).map((row) => row.id));
 }
 
 async function pushRoster(user) {
   const social = await roster(user.db, user.id);
   user.social = social;
+  const linked = await accountConnected(user.db, social.friends.map((friend) => friend.id));
+  const online = (linked
+    ? social.friends.filter((friend) => linked.has(friend.id))
+    : social.friends.filter((friend) => stillOnline(friend.id))
+  ).map((friend) => friend.id);
   sendTo(user.id, {
     type: 'roster',
     friends: social.friends,
     incoming: social.incoming,
     outgoing: social.outgoing.map((p) => p.id),
-    online: social.friends.filter((f) => stillOnline(f.id)).map((f) => f.id),
+    online,
   });
 }
 
@@ -388,15 +431,16 @@ async function openThread(ws, user, otherId, ticket) {
   }
   if (error) throw error;
   const rows = (data || []).filter((m) => !hidden.has(m.id)).reverse();
-  const messages = await Promise.all(rows.map(async (m) => ({
+  const signed = await signMany(user.db, rows.map((m) => m.media_path));
+  const messages = rows.map((m) => ({
     id: m.id,
     from: m.sender,
     name: m.sender === user.id ? user.name : friend.username,
     text: m.body || '',
     kind: m.kind || 'text',
-    mediaUrl: m.media_path ? await signMedia(user.db, m.media_path) : '',
+    mediaUrl: m.media_path ? (signed.get(m.media_path) || '') : '',
     time: Date.parse(m.created_at),
-  })));
+  }));
   send(ws, { type: 'thread', with: friend, messages, ticket });
 }
 
@@ -544,15 +588,16 @@ wss.on('connection', (ws) => {
         return;
       }
       if (socketsOf(user.id).length >= MAX_SOCKETS_PER_USER) {
-        send(ws, { type: 'notice', text: 'Há sessões demais abertas nesta conta.' });
-        ws.close(4008, 'too many');
-        return;
+        const oldest = socketsOf(user.id)[0];
+        users.delete(oldest);
+        if (oldest.readyState === 1) oldest.close();
       }
       clearTimeout(timer);
       users.set(ws, user);
       signedIn.set(user.id, user);
       try {
         await ensureProfile(user.db, user);
+        await markConnected(user, true);
         await pushRoster(user);
         await refreshFriends(user);
       } catch (error) {
@@ -570,7 +615,10 @@ wss.on('connection', (ws) => {
         send(ws, { type: 'pong' });
       } else if (data.type === 'logout') {
         users.delete(ws);
-        if (!socketsOf(user.id).length) signedIn.delete(user.id);
+        if (!socketsOf(user.id).length) {
+          signedIn.delete(user.id);
+          await markConnected(user, false);
+        }
         await refreshFriends(user);
         if (ws.readyState === 1) ws.close();
       } else if (data.type === 'search') {
@@ -603,3 +651,7 @@ wss.on('connection', (ws) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => console.log(`interweb rodando em http://localhost:${PORT}`));
+
+setInterval(() => {
+  for (const sock of wss.clients) if (sock.readyState === 1) sock.ping();
+}, 20000);

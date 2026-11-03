@@ -269,6 +269,7 @@
 
     #messages {
       overflow-y: auto;
+      overflow-anchor: none;
       padding: 16px;
       display: flex;
       flex-direction: column;
@@ -283,6 +284,19 @@
       border-radius: 6px 18px 18px 18px;
       overflow-wrap: anywhere;
       -webkit-touch-callout: none;
+    }
+
+    .msg.fresh {
+      animation: arrive .14s ease-out;
+    }
+
+    @keyframes arrive {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .msg.fresh { animation: none; }
     }
 
     .msg.picked {
@@ -964,6 +978,8 @@
     let openTicket = 0, threadReady = false;
     const unread = new Set();
     const pendingLive = [];
+    const threadCache = new Map();
+    let paintedKey = '';
     let pendingNotice = '';
     const openedFrom = new URLSearchParams(location.search).get('aviso');
     if (openedFrom) pendingNotice = openedFrom;
@@ -1139,7 +1155,8 @@
       setComposer(false);
       stopRecording(true);
       closeMsgMenu();
-      box.innerHTML = '';
+      box.replaceChildren();
+      paintedKey = '';
       renderPeople();
     }
 
@@ -1150,7 +1167,10 @@
       const ticket = ++openTicket;
       threadReady = false;
       pendingLive.length = 0;
+      const cached = threadCache.get(person.id);
+      if (cached && Date.now() - cached.at < 25 * 60 * 1000) showThread(cached.messages);
       setThread(person, true);
+      renderPeople();
       send({ type: 'open', userId: person.id, ticket });
     }
 
@@ -1160,11 +1180,10 @@
       chatEl.classList.toggle('thread', !!person && narrow());
       $('peer').textContent = person ? person.username : 'Escolha um amigo';
       setComposer(!!person && !loading);
-      $('msgInput').placeholder = loading
+      $('msgInput').placeholder = loading && !threadCache.has(person.id)
         ? 'Carregando conversa…'
         : person ? `Mensagem para ${person.username}` : 'Escolha um amigo para conversar';
-      if (loading) showLoading();
-      renderPeople();
+      if (loading && !threadCache.has(person.id)) showLoading();
     }
 
     $('back').onclick = showPeople;
@@ -1382,10 +1401,10 @@
       $('sendBtn').disabled = !on;
     }
 
-    function addMessage(m) {
+    function messageNode(m, fresh) {
       const el = document.createElement('div');
       const mine = m.from === myId || m.name === myName;
-      el.className = 'msg' + (mine ? ' me' : '');
+      el.className = 'msg' + (mine ? ' me' : '') + (fresh ? ' fresh' : '');
       if (m.id) el.dataset.id = m.id;
       el.dataset.text = previewText(m);
       el.dataset.time = String(m.time || 0);
@@ -1411,8 +1430,17 @@
         caption.textContent = m.text;
         el.appendChild(caption);
       }
-      box.appendChild(el);
+      return el;
+    }
+
+    function addMessage(m) {
+      const empty = box.querySelector('.sys');
+      if (empty && !box.querySelector('.msg')) empty.remove();
+      box.appendChild(messageNode(m, true));
       box.scrollTop = box.scrollHeight;
+      paintedKey = '';
+      const cached = currentId && threadCache.get(currentId);
+      if (cached && m.id && !cached.messages.some((item) => item.id === m.id)) cached.messages.push(m);
     }
 
     function mediaView(tag, url, alt) {
@@ -1482,6 +1510,11 @@
 
     function forgetMessage(id) {
       closeMsgMenu();
+      for (const [chatId, entry] of threadCache) {
+        const next = entry.messages.filter((item) => item.id !== id);
+        if (next.length !== entry.messages.length) threadCache.set(chatId, { at: entry.at, messages: next });
+      }
+      paintedKey = '';
       const el = [...box.querySelectorAll('.msg')].find((node) => node.dataset.id === id);
       if (el) el.remove();
       const left = [...box.querySelectorAll('.msg')];
@@ -1543,11 +1576,11 @@
     });
 
     function showLoading() {
-      box.innerHTML = '';
+      paintedKey = '';
       const el = document.createElement('div');
       el.className = 'sys';
       el.textContent = 'Carregando conversa…';
-      box.appendChild(el);
+      box.replaceChildren(el);
     }
 
     function notePreview(id, text, time) {
@@ -1558,16 +1591,28 @@
       friends.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.username.localeCompare(b.username, 'pt-BR'));
     }
 
+    function threadKey(messages) {
+      return messages.map((m) => `${m.id || ''}|${m.kind || 'text'}|${m.mediaUrl ? 1 : 0}|${m.text || ''}`).join('\n');
+    }
+
     function showThread(messages, emptyText) {
-      box.innerHTML = '';
+      const key = threadKey(messages);
+      if (key && key === paintedKey) {
+        box.scrollTop = box.scrollHeight;
+        return;
+      }
+      paintedKey = key;
+      const frag = document.createDocumentFragment();
       if (!messages.length) {
         const el = document.createElement('div');
         el.className = 'sys';
         el.textContent = emptyText || 'Nenhuma mensagem ainda. Diga olá.';
-        box.appendChild(el);
-        return;
+        frag.appendChild(el);
+      } else {
+        messages.forEach((m) => frag.appendChild(messageNode(m)));
       }
-      messages.forEach(addMessage);
+      box.replaceChildren(frag);
+      box.scrollTop = box.scrollHeight;
     }
 
     function sameMessage(a, b) {
@@ -1579,15 +1624,17 @@
       if (m.ticket != null && m.ticket !== openTicket) return;
       const history = m.messages || [];
       const live = pendingLive.splice(0, pendingLive.length);
+      threadCache.set(m.with.id, { at: Date.now(), messages: history.slice() });
       const last = history[history.length - 1] || live[live.length - 1];
       if (last) notePreview(m.with.id, previewText(last), last.time);
       threadReady = true;
       setThread(m.with);
       showThread(history);
       live.forEach((item) => {
-        if (!history.some((saved) => sameMessage(saved, item))) addMessage(item);
+        if (!history.some((saved) => saved.id === item.id || sameMessage(saved, item))) addMessage(item);
       });
       if (live.length) box.querySelector('.sys')?.remove();
+      renderPeople();
       if (!narrow()) $('msgInput').focus();
     }
 
@@ -1653,11 +1700,15 @@
             addMessage(m);
             renderPeople();
           } else if (other === currentId) pendingLive.push(m);
-          else if (m.from !== myId) {
-            unread.add(other);
-            renderPeople();
-            if (!narrow() || !chatEl.classList.contains('thread')) hint(`Nova mensagem de ${m.name}.`);
-          } else renderPeople();
+          else {
+            const cached = threadCache.get(other);
+            if (cached && m.id && !cached.messages.some((item) => item.id === m.id)) cached.messages.push(m);
+            if (m.from !== myId) {
+              unread.add(other);
+              renderPeople();
+              if (!narrow() || !chatEl.classList.contains('thread')) hint(`Nova mensagem de ${m.name}.`);
+            } else renderPeople();
+          }
           notifyIncoming(m);
         } else if (m.type === 'message_hidden') {
           forgetMessage(m.id);
@@ -1675,14 +1726,9 @@
         }
       };
 
-      ws.onclose = (event) => {
+      ws.onclose = () => {
         if (!active) return;
-        if (event.code === 4008) {
-          statusEl.textContent = 'Há sessões demais abertas nesta conta.';
-          statusEl.className = 'off';
-          return;
-        }
-        timer = setTimeout(connect, Math.min(500 * ++retry, 5000));
+        timer = setTimeout(connect, Math.min(300 * ++retry, 2000));
       };
     }
 
