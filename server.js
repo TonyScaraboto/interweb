@@ -59,11 +59,14 @@ function sendTo(id, data) {
 
 const stillOnline = (id) => socketsOf(id).length > 0;
 
+function isMissing(error) {
+  return error?.code === '42P01' || /schema cache|could not find the table|relation/i.test(error?.message || '');
+}
+
 function fail(ws, error) {
-  const missing = error?.code === '42P01' || /schema cache|could not find the table|relation/i.test(error?.message || '');
   send(ws, {
     type: 'notice',
-    text: missing
+    text: isMissing(error)
       ? 'Falta criar as tabelas no Supabase. Rode o arquivo supabase/schema.sql no SQL Editor.'
       : 'Não foi possível concluir. Tente de novo.',
   });
@@ -117,9 +120,38 @@ async function roster(db, id) {
     else if (link.addressee === id) incoming.push(item);
     else outgoing.push(item);
   }
-  friends.sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
+  const hidden = await hiddenIds(db, id);
+  let recent = [];
+  if (friends.length) {
+    const { data: msgs, error: mErr } = await db
+      .from('direct_messages')
+      .select('id, sender, recipient, body, created_at')
+      .or(`sender.eq.${id},recipient.eq.${id}`)
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (mErr) throw mErr;
+    recent = msgs || [];
+  }
+  for (const friend of friends) {
+    const hit = recent.find((m) => {
+      const other = m.sender === id ? m.recipient : m.sender;
+      return other === friend.id && !hidden.has(m.id);
+    });
+    friend.preview = hit ? hit.body : '';
+    friend.previewAt = hit ? Date.parse(hit.created_at) : 0;
+  }
+  friends.sort((a, b) => (b.previewAt - a.previewAt) || a.username.localeCompare(b.username, 'pt-BR'));
   incoming.sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
   return { friends, incoming, outgoing };
+}
+
+async function hiddenIds(db, id) {
+  const { data, error } = await db.from('message_hides').select('message_id').eq('user_id', id);
+  if (error) {
+    if (isMissing(error)) return new Set();
+    throw error;
+  }
+  return new Set((data || []).map((row) => row.message_id));
 }
 
 async function pushRoster(user) {
@@ -219,26 +251,52 @@ async function respondFriend(user, otherId, accept) {
   if (peer) await pushRoster(peer);
 }
 
-async function openThread(ws, user, otherId) {
+async function openThread(ws, user, otherId, ticket) {
   if (!UUID.test(otherId) || !isFriend(user, otherId)) {
     send(ws, { type: 'notice', text: 'Só dá para conversar com um amigo aceito.' });
     return;
   }
   const friend = user.social.friends.find((f) => f.id === otherId);
+  const hidden = await hiddenIds(user.db, user.id);
   const { data, error } = await user.db
     .from('direct_messages')
-    .select('sender, body, created_at')
+    .select('id, sender, body, created_at')
     .or(`and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`)
     .order('created_at', { ascending: false })
     .limit(50);
   if (error) throw error;
-  const messages = (data || []).reverse().map((m) => ({
-    from: m.sender,
-    name: m.sender === user.id ? user.name : friend.username,
-    text: m.body,
-    time: Date.parse(m.created_at),
-  }));
-  send(ws, { type: 'thread', with: friend, messages });
+  const messages = (data || [])
+    .filter((m) => !hidden.has(m.id))
+    .reverse()
+    .map((m) => ({
+      id: m.id,
+      from: m.sender,
+      name: m.sender === user.id ? user.name : friend.username,
+      text: m.body,
+      time: Date.parse(m.created_at),
+    }));
+  send(ws, { type: 'thread', with: friend, messages, ticket });
+}
+
+async function hideMessage(ws, user, messageId) {
+  if (!UUID.test(messageId)) return;
+  const { data, error } = await user.db
+    .from('direct_messages')
+    .select('id, sender, recipient')
+    .eq('id', messageId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data || (data.sender !== user.id && data.recipient !== user.id)) {
+    send(ws, { type: 'notice', text: 'Não foi possível apagar esta mensagem.' });
+    return;
+  }
+  const { error: hideError } = await user.db.from('message_hides').upsert(
+    { user_id: user.id, message_id: messageId },
+    { onConflict: 'user_id,message_id' }
+  );
+  if (hideError) throw hideError;
+  sendTo(user.id, { type: 'message_hidden', id: messageId });
+  await pushRoster(user);
 }
 
 async function sendMessage(user, otherId, text) {
@@ -250,12 +308,13 @@ async function sendMessage(user, otherId, text) {
   const { data, error } = await user.db
     .from('direct_messages')
     .insert({ sender: user.id, recipient: otherId, body })
-    .select('created_at')
+    .select('id, created_at')
     .single();
   if (error) throw error;
   const friend = user.social.friends.find((f) => f.id === otherId);
   const msg = {
     type: 'message',
+    id: data.id,
     from: user.id,
     to: otherId,
     name: user.name,
@@ -321,7 +380,8 @@ wss.on('connection', (ws) => {
       if (data.type === 'search') await searchUsers(ws, user, data.query);
       else if (data.type === 'friend_request') await addFriend(user, data.userId);
       else if (data.type === 'friend_respond') await respondFriend(user, data.userId, !!data.accept);
-      else if (data.type === 'open') await openThread(ws, user, data.userId);
+      else if (data.type === 'open') await openThread(ws, user, data.userId, data.ticket);
+      else if (data.type === 'hide') await hideMessage(ws, user, data.messageId);
       else if (data.type === 'message') {
         const now = Date.now();
         if (now - ws.lastMsg < 300) return;

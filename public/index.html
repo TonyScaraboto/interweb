@@ -182,12 +182,13 @@
     /* Chat */
     #chat {
       display: none;
+      position: relative;
       width: min(980px, 100%);
       height: min(720px, 100%);
       background: var(--panel);
       border: 2px solid var(--ink);
       box-shadow: 6px 6px 0 var(--accent);
-      grid-template-columns: 280px 1fr;
+      grid-template-columns: 320px 1fr;
       grid-template-rows: auto 1fr auto;
     }
 
@@ -230,6 +231,12 @@
       border-radius: 4px 14px 14px 14px;
       border: 1px solid var(--line);
       overflow-wrap: anywhere;
+      -webkit-touch-callout: none;
+    }
+
+    .msg.picked {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
 
     .msg.me {
@@ -261,7 +268,7 @@
       grid-column: 1;
       grid-row: 2;
       border-right: 2px solid var(--ink);
-      padding: 14px 16px;
+      padding: 12px 0 16px;
       overflow-y: auto;
     }
 
@@ -271,18 +278,17 @@
     }
 
     aside h2 {
-      font-size: .95rem;
-      margin: 16px 0 8px;
-    }
-
-    aside h2:first-child {
-      margin-top: 0;
+      font-size: .78rem;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin: 18px 16px 6px;
     }
 
     #searchForm {
       display: flex;
       gap: 8px;
-      margin: 0;
+      margin: 0 16px;
     }
 
     #searchForm input {
@@ -300,7 +306,7 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 4px 0;
+      padding: 4px 16px;
     }
 
     .who {
@@ -328,9 +334,93 @@
 
     #hint {
       min-height: 1.2em;
-      margin: 8px 0 0;
+      margin: 8px 16px 0;
       font-size: .8rem;
       color: var(--muted);
+    }
+
+    .contact {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 68px;
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 0;
+      border-bottom: 1px solid var(--line);
+      background: transparent;
+      color: var(--ink);
+      font-weight: 400;
+      text-align: left;
+    }
+
+    .contact.active {
+      background: var(--bg);
+    }
+
+    .avatar {
+      width: 44px;
+      height: 44px;
+      flex: none;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--mine);
+      color: var(--accent);
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+
+    .avatar.on {
+      box-shadow: inset 0 0 0 2px #1fa971;
+    }
+
+    .contact-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .contact-name {
+      font-weight: 700;
+    }
+
+    .contact-preview {
+      color: var(--muted);
+      font-size: .82rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #friends .sys {
+      margin: 8px 16px;
+    }
+
+    #msgMenu {
+      position: fixed;
+      z-index: 5;
+      display: flex;
+      min-width: 148px;
+      background: var(--panel);
+      border: 2px solid var(--ink);
+      box-shadow: 4px 4px 0 var(--accent);
+    }
+
+    #msgMenu[hidden] {
+      display: none;
+    }
+
+    #msgMenu button {
+      width: 100%;
+      background: transparent;
+      color: #d93025;
+      border: 0;
+      text-align: left;
+      min-height: 44px;
     }
 
     #peer {
@@ -462,6 +552,10 @@
         text-align: left;
       }
 
+      aside {
+        padding-bottom: calc(12px + env(safe-area-inset-bottom));
+      }
+
       header #logout {
         padding: 8px 12px;
       }
@@ -528,7 +622,6 @@
       <span class="right"><span id="status">conectando…</span><button type="button" id="logout">Sair</button></span>
     </header>
     <aside>
-      <h2>Buscar</h2>
       <form id="searchForm">
         <input id="searchInput" maxlength="20" placeholder="Apelido" autocomplete="off" aria-label="Buscar apelido">
         <button type="submit">Buscar</button>
@@ -537,7 +630,7 @@
       <div id="results"></div>
       <h2 id="requestTitle" hidden>Pedidos <span id="requestCount" class="badge"></span></h2>
       <div id="requests"></div>
-      <h2>Amigos</h2>
+      <h2>Contatos</h2>
       <div id="friends"></div>
     </aside>
     <div id="messages" aria-live="polite"></div>
@@ -547,6 +640,10 @@
     </form>
   </section>
 
+  <div id="msgMenu" hidden role="menu">
+    <button type="button" id="hideMsg" role="menuitem">Apagar</button>
+  </div>
+
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
   <script src="/config.js"></script>
   <script>
@@ -555,7 +652,9 @@
     const sb = supabase.createClient(INTERWEB_CONFIG.url, INTERWEB_CONFIG.anonKey);
     let ws, myName = '', myId = '', retry = 0, signup = false, active = false, timer, currentId = '';
     let friends = [], incoming = [], outgoing = [], online = [], results = [];
+    let openTicket = 0, threadReady = false;
     const unread = new Set();
+    const pendingLive = [];
     const narrow = () => matchMedia('(max-width: 760px)').matches;
 
     const fmt = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -621,6 +720,33 @@
     $('logout').onclick = logout;
 
     /* ---------- Chat ---------- */
+    function contactRow(person) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'contact' + (person.id === currentId ? ' active' : '');
+      const avatar = document.createElement('span');
+      avatar.className = 'avatar' + (online.includes(person.id) ? ' on' : '');
+      avatar.textContent = (person.username || '?').slice(0, 1);
+      const main = document.createElement('span');
+      main.className = 'contact-main';
+      const name = document.createElement('span');
+      name.className = 'contact-name';
+      name.textContent = person.username;
+      const preview = document.createElement('span');
+      preview.className = 'contact-preview';
+      preview.textContent = person.preview || 'Sem mensagens';
+      main.append(name, preview);
+      btn.append(avatar, main);
+      if (unread.has(person.id)) {
+        const mark = document.createElement('span');
+        mark.className = 'badge';
+        mark.textContent = 'nova';
+        btn.appendChild(mark);
+      }
+      btn.onclick = () => openChat({ id: person.id, username: person.username });
+      return btn;
+    }
+
     function personRow(person, actionLabel, action) {
       const row = document.createElement('div');
       row.className = 'person';
@@ -636,8 +762,7 @@
       }
       name.onclick = () => {
         if (!(friends.some((f) => f.id === person.id) || person.relation === 'friend')) return;
-        setThread({ id: person.id, username: person.username });
-        send({ type: 'open', userId: person.id });
+        openChat({ id: person.id, username: person.username });
       };
       row.appendChild(name);
       if (actionLabel) {
@@ -668,36 +793,53 @@
       $('requestTitle').hidden = incoming.length === 0;
       $('requestCount').textContent = incoming.length || '';
       fill('requests', incoming.map((p) => personRow(p, 'Aceitar', () => send({ type: 'friend_respond', userId: p.id, accept: true }))));
-      fill('friends', friends.map((p) => personRow(p)));
+      fill('friends', friends.map(contactRow));
       if (!friends.length) {
         const empty = document.createElement('p');
         empty.id = 'noFriends';
         empty.className = 'sys';
-        empty.textContent = 'Nenhum amigo ainda.';
+        empty.textContent = 'Nenhum contato ainda. Busque um apelido para adicionar.';
         $('friends').appendChild(empty);
       }
     }
 
     function showPeople() {
+      openTicket += 1;
+      threadReady = false;
+      pendingLive.length = 0;
       currentId = '';
       chatEl.classList.remove('thread');
       $('peer').textContent = 'Escolha um amigo';
       $('msgInput').disabled = true;
       $('msgForm').querySelector('button').disabled = true;
       $('msgInput').placeholder = 'Escolha um amigo para conversar';
+      closeMsgMenu();
+      box.innerHTML = '';
       renderPeople();
     }
 
-    function setThread(person) {
+    function openChat(person) {
+      closeMsgMenu();
+      const ticket = ++openTicket;
+      threadReady = false;
+      pendingLive.length = 0;
+      setThread(person, true);
+      send({ type: 'open', userId: person.id, ticket });
+    }
+
+    function setThread(person, loading) {
       currentId = person ? person.id : '';
       if (person) unread.delete(person.id);
       const opening = !!person && narrow() && !chatEl.classList.contains('thread');
       chatEl.classList.toggle('thread', !!person && narrow());
-      if (opening) requestAnimationFrame(() => $('msgInput').focus());
       $('peer').textContent = person ? person.username : 'Escolha um amigo';
-      $('msgInput').disabled = !person;
-      $('msgForm').querySelector('button').disabled = !person;
-      $('msgInput').placeholder = person ? `Mensagem para ${person.username}` : 'Escolha um amigo para conversar';
+      $('msgInput').disabled = !person || !!loading;
+      $('msgForm').querySelector('button').disabled = !person || !!loading;
+      $('msgInput').placeholder = loading
+        ? 'Carregando conversa…'
+        : person ? `Mensagem para ${person.username}` : 'Escolha um amigo para conversar';
+      if (loading) showLoading();
+      if (opening && !loading) requestAnimationFrame(() => $('msgInput').focus());
       renderPeople();
     }
 
@@ -710,6 +852,9 @@
       const el = document.createElement('div');
       const mine = m.from === myId || m.name === myName;
       el.className = 'msg' + (mine ? ' me' : '');
+      if (m.id) el.dataset.id = m.id;
+      el.dataset.text = m.text;
+      el.dataset.time = String(m.time || 0);
       const who = document.createElement('div');
       who.className = 'who';
       who.textContent = mine ? myName : m.name;
@@ -724,16 +869,136 @@
       box.scrollTop = box.scrollHeight;
     }
 
-    function showThread(messages) {
+    let menuTarget = null;
+    let pressTimer = 0;
+    let pressPoint = null;
+
+    function closeMsgMenu() {
+      $('msgMenu').hidden = true;
+      if (menuTarget) menuTarget.classList.remove('picked');
+      menuTarget = null;
+    }
+
+    function openMsgMenu(x, y, msg) {
+      if (!msg || !msg.dataset.id) return;
+      if (menuTarget && menuTarget !== msg) menuTarget.classList.remove('picked');
+      menuTarget = msg;
+      msg.classList.add('picked');
+      const menu = $('msgMenu');
+      menu.hidden = false;
+      const width = menu.offsetWidth;
+      const height = menu.offsetHeight;
+      const left = Math.min(Math.max(8, x), window.innerWidth - width - 8);
+      const above = y - height - 10;
+      menu.style.left = left + 'px';
+      menu.style.top = (above >= 8 ? above : Math.min(y + 10, window.innerHeight - height - 8)) + 'px';
+    }
+
+    function forgetMessage(id) {
+      closeMsgMenu();
+      const el = [...box.querySelectorAll('.msg')].find((node) => node.dataset.id === id);
+      if (el) el.remove();
+      const left = [...box.querySelectorAll('.msg')];
+      if (!currentId) return;
+      const last = left[left.length - 1];
+      notePreview(currentId, last ? last.dataset.text : '', last ? Number(last.dataset.time) : 0);
+      if (!left.length) showThread([]);
+      renderPeople();
+    }
+
+    box.addEventListener('contextmenu', (e) => {
+      const msg = e.target.closest('.msg');
+      if (!msg || !msg.dataset.id) return;
+      e.preventDefault();
+      clearTimeout(pressTimer);
+      openMsgMenu(e.clientX, e.clientY, msg);
+    });
+
+    box.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) return;
+      const msg = e.target.closest('.msg');
+      if (!msg || !msg.dataset.id) return;
+      pressPoint = { x: e.clientX, y: e.clientY, msg };
+      clearTimeout(pressTimer);
+      pressTimer = setTimeout(() => {
+        if (pressPoint) openMsgMenu(pressPoint.x, pressPoint.y, pressPoint.msg);
+      }, 450);
+    });
+
+    box.addEventListener('pointermove', (e) => {
+      if (!pressPoint) return;
+      if (Math.hypot(e.clientX - pressPoint.x, e.clientY - pressPoint.y) > 10) {
+        clearTimeout(pressTimer);
+        pressPoint = null;
+      }
+    });
+
+    const endPress = () => { clearTimeout(pressTimer); pressPoint = null; };
+    box.addEventListener('pointerup', endPress);
+    box.addEventListener('pointercancel', endPress);
+
+    $('hideMsg').onclick = () => {
+      const id = menuTarget && menuTarget.dataset.id;
+      closeMsgMenu();
+      if (id) send({ type: 'hide', messageId: id });
+    };
+
+    document.addEventListener('pointerdown', (e) => {
+      if ($('msgMenu').hidden || e.target.closest('#msgMenu')) return;
+      closeMsgMenu();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeMsgMenu();
+    });
+
+    function showLoading() {
+      box.innerHTML = '';
+      const el = document.createElement('div');
+      el.className = 'sys';
+      el.textContent = 'Carregando conversa…';
+      box.appendChild(el);
+    }
+
+    function notePreview(id, text, time) {
+      const friend = friends.find((f) => f.id === id);
+      if (!friend) return;
+      friend.preview = text || '';
+      friend.previewAt = time || 0;
+      friends.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.username.localeCompare(b.username, 'pt-BR'));
+    }
+
+    function showThread(messages, emptyText) {
       box.innerHTML = '';
       if (!messages.length) {
         const el = document.createElement('div');
         el.className = 'sys';
-        el.textContent = 'Nenhuma mensagem ainda. Diga olá.';
+        el.textContent = emptyText || 'Nenhuma mensagem ainda. Diga olá.';
         box.appendChild(el);
         return;
       }
       messages.forEach(addMessage);
+    }
+
+    function sameMessage(a, b) {
+      return a.from === b.from && a.text === b.text && a.time === b.time;
+    }
+
+    function applyThread(m) {
+      if (!m.with || m.with.id !== currentId) return;
+      if (m.ticket != null && m.ticket !== openTicket) return;
+      const history = m.messages || [];
+      const live = pendingLive.splice(0, pendingLive.length);
+      const last = history[history.length - 1] || live[live.length - 1];
+      if (last) notePreview(m.with.id, last.text, last.time);
+      threadReady = true;
+      setThread(m.with);
+      showThread(history);
+      live.forEach((item) => {
+        if (!history.some((saved) => sameMessage(saved, item))) addMessage(item);
+      });
+      if (live.length) box.querySelector('.sys')?.remove();
+      $('msgInput').focus();
     }
 
     function startChat() {
@@ -780,19 +1045,30 @@
           hint(results.length ? '' : 'Nenhum apelido encontrado.');
           renderPeople();
         } else if (m.type === 'thread') {
-          setThread(m.with);
-          showThread(m.messages || []);
-          $('msgInput').focus();
+          applyThread(m);
         } else if (m.type === 'message') {
           const other = m.from === myId ? m.to : m.from;
-          if (other === currentId) addMessage(m);
+          notePreview(other, m.text, m.time);
+          if (other === currentId && threadReady) {
+            addMessage(m);
+            renderPeople();
+          } else if (other === currentId) pendingLive.push(m);
           else if (m.from !== myId) {
             unread.add(other);
             renderPeople();
             if (!narrow() || !chatEl.classList.contains('thread')) hint(`Nova mensagem de ${m.name}.`);
-          }
+          } else renderPeople();
+        } else if (m.type === 'message_hidden') {
+          forgetMessage(m.id);
         } else if (m.type === 'notice') {
           hint(m.text);
+          if (currentId) {
+            const el = document.createElement('div');
+            el.className = 'sys';
+            el.textContent = m.text;
+            box.appendChild(el);
+            box.scrollTop = box.scrollHeight;
+          }
         } else if (m.type === 'auth_error') {
           logout().then(() => say('Sessão inválida ou expirada. Entre novamente.'));
         }

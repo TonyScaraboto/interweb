@@ -30,9 +30,17 @@ create table if not exists public.direct_messages (
 
 create index if not exists direct_messages_pair on public.direct_messages (sender, recipient, created_at desc);
 
+-- Mensagem apagada some só para quem apertou. A outra pessoa continua vendo.
+create table if not exists public.message_hides (
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  message_id uuid not null references public.direct_messages (id) on delete cascade,
+  primary key (user_id, message_id)
+);
+
 alter table public.profiles enable row level security;
 alter table public.friendships enable row level security;
 alter table public.direct_messages enable row level security;
+alter table public.message_hides enable row level security;
 
 drop policy if exists "profiles read" on public.profiles;
 create policy "profiles read" on public.profiles
@@ -67,6 +75,12 @@ create policy "friendships delete involved" on public.friendships
 drop policy if exists "dm read own" on public.direct_messages;
 create policy "dm read own" on public.direct_messages
   for select to authenticated using (sender = auth.uid() or recipient = auth.uid());
+
+drop policy if exists "hides own" on public.message_hides;
+create policy "hides own" on public.message_hides
+  for all to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
 
 drop policy if exists "dm insert friend" on public.direct_messages;
 create policy "dm insert friend" on public.direct_messages
