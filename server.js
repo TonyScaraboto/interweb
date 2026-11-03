@@ -328,35 +328,36 @@ async function openThread(ws, user, otherId, ticket) {
     return;
   }
   const friend = user.social.friends.find((f) => f.id === otherId);
-  const hidden = await hiddenIds(user.db, user.id);
-  let { data, error } = await user.db
-    .from('direct_messages')
-    .select('id, sender, body, kind, media_path, created_at')
-    .or(`and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`)
-    .order('created_at', { ascending: false })
-    .limit(50);
+  const pair = `and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`;
+  const [hidden, first] = await Promise.all([
+    hiddenIds(user.db, user.id),
+    user.db
+      .from('direct_messages')
+      .select('id, sender, body, kind, media_path, created_at')
+      .or(pair)
+      .order('created_at', { ascending: false })
+      .limit(50),
+  ]);
+  let { data, error } = first;
   if (error && missingColumn(error)) {
     ({ data, error } = await user.db
       .from('direct_messages')
       .select('id, sender, body, created_at')
-      .or(`and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`)
+      .or(pair)
       .order('created_at', { ascending: false })
       .limit(50));
   }
   if (error) throw error;
   const rows = (data || []).filter((m) => !hidden.has(m.id)).reverse();
-  const messages = [];
-  for (const m of rows) {
-    messages.push({
-      id: m.id,
-      from: m.sender,
-      name: m.sender === user.id ? user.name : friend.username,
-      text: m.body || '',
-      kind: m.kind || 'text',
-      mediaUrl: await signMedia(user.db, m.media_path),
-      time: Date.parse(m.created_at),
-    });
-  }
+  const messages = await Promise.all(rows.map(async (m) => ({
+    id: m.id,
+    from: m.sender,
+    name: m.sender === user.id ? user.name : friend.username,
+    text: m.body || '',
+    kind: m.kind || 'text',
+    mediaUrl: m.media_path ? await signMedia(user.db, m.media_path) : '',
+    time: Date.parse(m.created_at),
+  })));
   send(ws, { type: 'thread', with: friend, messages, ticket });
 }
 
