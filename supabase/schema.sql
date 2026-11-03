@@ -257,21 +257,11 @@ as $$
 begin
   delete from public.push_subscriptions
   where endpoint = target
-    and (
-      user_id = auth.uid()
-      or exists (
-        select 1 from public.friendships f
-        where f.status = 'accepted'
-          and (
-            (f.requester = auth.uid() and f.addressee = push_subscriptions.user_id)
-            or (f.addressee = auth.uid() and f.requester = push_subscriptions.user_id)
-          )
-      )
-    );
+    and user_id = auth.uid();
 end;
 $$;
 
-revoke all on function public.friend_push_subscriptions(uuid) from public;
+revoke all on function public.friend_push_subscriptions(uuid) from public, anon;
 grant execute on function public.friend_push_subscriptions(uuid) to authenticated;
-revoke all on function public.drop_push_endpoint(text) from public;
+revoke all on function public.drop_push_endpoint(text) from public, anon;
 grant execute on function public.drop_push_endpoint(text) to authenticated;

@@ -128,9 +128,7 @@ async function pushOffline(user, otherId, notice) {
         );
       } catch (err) {
         const code = err && err.statusCode;
-        if (code === 404 || code === 410) {
-          await user.db.rpc('drop_push_endpoint', { target: row.endpoint });
-        }
+        if (code !== 404 && code !== 410) console.error('push send', code || '', err && err.message ? err.message : err);
       }
     }));
   } catch (err) {
