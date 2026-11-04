@@ -27,14 +27,46 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 });
 
 const app = express();
+app.disable('x-powered-by');
+
+const supabaseOrigin = new URL(SUPABASE_URL).origin;
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=()');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+    "style-src 'self' 'unsafe-inline'",
+    `connect-src 'self' ${supabaseOrigin} ws: wss:`,
+    'img-src \'self\' data: blob: https://*.supabase.co',
+    'media-src \'self\' blob: https://*.supabase.co',
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+  ].join('; '));
+  next();
+});
 
 // A URL e a chave "anon" são públicas por design; o frontend precisa delas.
 app.get('/config.js', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.type('application/javascript').send(
     `window.INTERWEB_CONFIG = ${JSON.stringify({ url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY, vapidKey: VAPID_PUBLIC_KEY || '' })};`
   );
 });
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders(res, filePath) {
+    if (filePath.endsWith(`${path.sep}index.html`) || filePath.endsWith(`${path.sep}sw.js`)) {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+  },
+}));
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: MAX_PAYLOAD });
@@ -200,7 +232,7 @@ async function ensureProfile(db, user) {
   throw new Error('apelido');
 }
 
-async function roster(db, id) {
+async function rosterCore(db, id) {
   const { data: links, error } = await db
     .from('friendships')
     .select('requester, addressee, status')
@@ -218,13 +250,22 @@ async function roster(db, id) {
   const outgoing = [];
   for (const link of links || []) {
     const other = link.requester === id ? link.addressee : link.requester;
-    const item = { id: other, username: names.get(other) || 'usuário' };
+    const item = { id: other, username: names.get(other) || 'usuário', preview: '', previewAt: 0 };
     if (link.status === 'accepted') friends.push(item);
     else if (link.addressee === id) incoming.push(item);
     else outgoing.push(item);
   }
-  const hidden = await hiddenIds(db, id);
-  const recent = friends.length ? await recentMessages(db, id) : [];
+  friends.sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
+  incoming.sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
+  return { friends, incoming, outgoing };
+}
+
+async function attachPreviews(db, id, friends) {
+  if (!friends.length) return;
+  const [hidden, recent] = await Promise.all([
+    hiddenIds(db, id),
+    recentMessages(db, id),
+  ]);
   for (const friend of friends) {
     const hit = recent.find((m) => {
       const other = m.sender === id ? m.recipient : m.sender;
@@ -234,8 +275,6 @@ async function roster(db, id) {
     friend.previewAt = hit ? Date.parse(hit.created_at) : 0;
   }
   friends.sort((a, b) => (b.previewAt - a.previewAt) || a.username.localeCompare(b.username, 'pt-BR'));
-  incoming.sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
-  return { friends, incoming, outgoing };
 }
 
 async function hiddenIds(db, id) {
@@ -294,13 +333,19 @@ async function signMedia(db, mediaPath) {
 
 async function deliverMessage(user, otherId, message) {
   const peer = [...users.values()].find((u) => u.id === otherId);
+  const mine = { ...message, mediaUrl: '' };
+  delete mine.mediaPath;
+  if (!message.mediaPath) {
+    sendTo(user.id, mine);
+    if (peer) sendTo(otherId, { ...mine });
+    return;
+  }
+  sendTo(user.id, mine);
   const [mineUrl, theirUrl] = await Promise.all([
     signMedia(user.db, message.mediaPath),
     peer ? signMedia(peer.db, message.mediaPath) : '',
   ]);
-  const mine = { ...message, mediaUrl: mineUrl };
-  delete mine.mediaPath;
-  sendTo(user.id, mine);
+  if (mineUrl) sendTo(user.id, { type: 'media', with: otherId, urls: [{ id: message.id, mediaUrl: mineUrl }] });
   if (!peer) return;
   const theirs = { ...message, mediaUrl: theirUrl };
   delete theirs.mediaPath;
@@ -322,21 +367,43 @@ async function accountConnected(db, ids) {
   return new Set((data || []).filter((row) => row.connected !== false).map((row) => row.id));
 }
 
-async function pushRoster(user) {
-  const social = await roster(user.db, user.id);
-  user.social = social;
-  const linked = await accountConnected(user.db, social.friends.map((friend) => friend.id));
+function rosterPayload(user, linked, previews) {
+  const social = user.social || { friends: [], incoming: [], outgoing: [] };
   const online = (linked
     ? social.friends.filter((friend) => linked.has(friend.id))
     : social.friends.filter((friend) => stillOnline(friend.id))
   ).map((friend) => friend.id);
-  sendTo(user.id, {
+  return {
     type: 'roster',
     friends: social.friends,
     incoming: social.incoming,
     outgoing: social.outgoing.map((p) => p.id),
     online,
-  });
+    previews: !!previews,
+  };
+}
+
+async function publishRoster(user) {
+  const gen = (user.rosterGen = (user.rosterGen || 0) + 1);
+  const social = await rosterCore(user.db, user.id);
+  if (user.rosterGen !== gen) return 0;
+  user.social = social;
+  sendTo(user.id, rosterPayload(user, null, false));
+  return gen;
+}
+
+async function enrichRoster(user, gen) {
+  if (!gen || !user.social || user.rosterGen !== gen) return;
+  await attachPreviews(user.db, user.id, user.social.friends);
+  if (user.rosterGen !== gen) return;
+  const linked = await accountConnected(user.db, user.social.friends.map((friend) => friend.id));
+  if (user.rosterGen !== gen) return;
+  sendTo(user.id, rosterPayload(user, linked, true));
+}
+
+async function pushRoster(user) {
+  const gen = await publishRoster(user);
+  await enrichRoster(user, gen);
 }
 
 async function refreshFriends(user) {
@@ -451,17 +518,25 @@ async function openThread(ws, user, otherId, ticket) {
   }
   if (error) throw error;
   const rows = (data || []).filter((m) => !hidden.has(m.id)).reverse();
-  const signed = await signMany(user.db, rows.map((m) => m.media_path));
   const messages = rows.map((m) => ({
     id: m.id,
     from: m.sender,
     name: m.sender === user.id ? user.name : friend.username,
     text: m.body || '',
     kind: m.kind || 'text',
-    mediaUrl: m.media_path ? (signed.get(m.media_path) || '') : '',
+    mediaUrl: '',
     time: Date.parse(m.created_at),
   }));
   send(ws, { type: 'thread', with: friend, messages, ticket });
+  const paths = rows.map((m) => m.media_path).filter(Boolean);
+  if (!paths.length || ws.readyState !== 1) return;
+  const signed = await signMany(user.db, paths);
+  const urls = [];
+  for (const row of rows) {
+    const mediaUrl = row.media_path && signed.get(row.media_path);
+    if (mediaUrl) urls.push({ id: row.id, mediaUrl });
+  }
+  if (urls.length && ws.readyState === 1) send(ws, { type: 'media', with: otherId, ticket, urls });
 }
 
 async function hideMessage(ws, user, messageId) {
@@ -617,13 +692,16 @@ wss.on('connection', (ws) => {
       signedIn.set(user.id, user);
       try {
         await ensureProfile(user.db, user);
-        await markConnected(user, true);
-        await pushRoster(user);
-        await refreshFriends(user);
+        void markConnected(user, true);
+        const gen = await publishRoster(user);
+        send(ws, { type: 'welcome', name: user.name, id: user.id });
+        void enrichRoster(user, gen)
+          .then(() => refreshFriends(user))
+          .catch((error) => console.error('roster', error?.message || error));
       } catch (error) {
         fail(ws, error);
+        send(ws, { type: 'welcome', name: user.name, id: user.id });
       }
-      send(ws, { type: 'welcome', name: user.name, id: user.id });
       return;
     }
 

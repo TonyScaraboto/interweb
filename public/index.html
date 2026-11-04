@@ -236,7 +236,7 @@
       box-shadow: var(--shadow);
       overflow: hidden;
       grid-template-columns: 320px 1fr;
-      grid-template-rows: auto 1fr auto;
+      grid-template-rows: auto minmax(0, 1fr) auto;
     }
 
     html.restoring #login {
@@ -268,12 +268,14 @@
     }
 
     #messages {
+      min-height: 0;
       overflow-y: auto;
       overflow-anchor: none;
       padding: 16px;
       display: flex;
       flex-direction: column;
       gap: 10px;
+      -webkit-overflow-scrolling: touch;
     }
 
     .msg {
@@ -285,6 +287,13 @@
       overflow-wrap: anywhere;
       -webkit-touch-callout: none;
     }
+
+    .media-wait {
+      color: var(--muted);
+      font-size: .85rem;
+    }
+
+    .msg.pending { opacity: .72; }
 
     .msg.fresh {
       animation: arrive .14s ease-out;
@@ -421,6 +430,7 @@
     aside {
       grid-column: 1;
       grid-row: 2;
+      min-height: 0;
       border-right: 1px solid var(--line);
       padding: 12px 0 16px;
       overflow-y: auto;
@@ -628,6 +638,50 @@
       min-width: 0;
     }
 
+    #recordBar {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #recordBar[hidden] {
+      display: none;
+    }
+
+    #recordCancel {
+      flex: none;
+      width: auto;
+      min-height: 44px;
+      padding: 0 4px;
+      background: transparent;
+      color: #d93025;
+      font-weight: 700;
+    }
+
+    #recordWave {
+      flex: 1;
+      width: 100%;
+      height: 36px;
+      border-radius: 18px;
+      background: var(--bg);
+    }
+
+    #recordTime {
+      flex: none;
+      min-width: 3em;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      font-size: .85rem;
+    }
+
+    #msgForm.recording #msgInput,
+    #msgForm.recording #attach,
+    #msgForm.recording #sendBtn {
+      display: none;
+    }
+
     #msgForm .tool {
       flex: none;
       width: 44px;
@@ -771,22 +825,16 @@
         padding: max(28px, env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
       }
 
-      #chat.on {
+      #chat.on,
+      html.restoring #chat {
         width: 100%;
         height: 100dvh;
+        height: 100svh;
         border: 0;
         border-radius: 0;
         box-shadow: none;
         grid-template-columns: 1fr;
-        grid-template-rows: auto 1fr auto;
-      }
-
-      html.restoring #chat {
-        width: 100%;
-        height: 100dvh;
-        border: 0;
-        border-radius: 0;
-        box-shadow: none;
+        grid-template-rows: auto minmax(0, 1fr) auto;
       }
 
       header {
@@ -800,6 +848,7 @@
       aside {
         grid-column: 1;
         grid-row: 2;
+        min-height: 0;
         border-right: 0;
         padding-bottom: calc(16px + env(safe-area-inset-bottom));
       }
@@ -903,7 +952,7 @@
       </div>
       <div class="field">
         <label for="emailInput">E-mail</label>
-        <input id="emailInput" type="email" autocomplete="email" required autofocus>
+        <input id="emailInput" type="email" autocomplete="email" required>
       </div>
       <div class="field">
         <label for="passInput">Senha</label>
@@ -952,6 +1001,11 @@
     <form id="msgForm">
       <input id="fileInput" type="file" accept="image/*,video/*,audio/*" tabindex="-1" aria-hidden="true">
       <button type="button" class="tool" id="attach" disabled aria-label="Enviar foto, vídeo ou áudio">+</button>
+      <div id="recordBar" hidden>
+        <button type="button" id="recordCancel">Cancelar</button>
+        <canvas id="recordWave" aria-hidden="true"></canvas>
+        <span id="recordTime">0:00</span>
+      </div>
       <input id="msgInput" maxlength="500" placeholder="Escolha um amigo para conversar" autocomplete="off" aria-label="Mensagem" disabled>
       <button type="button" class="tool" id="mic" disabled aria-label="Gravar áudio"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></button>
       <button type="submit" id="sendBtn" disabled>Enviar</button>
@@ -966,7 +1020,7 @@
     <img id="viewerImg" alt="Foto" draggable="false">
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js" integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK" crossorigin="anonymous"></script>
   <script src="/config.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
@@ -980,6 +1034,11 @@
     const pendingLive = [];
     const threadCache = new Map();
     let paintedKey = '';
+    let peopleStamp = '';
+    let persistTimer = 0;
+    let lastSend = 0;
+    let pumping = false;
+    const outbox = [];
     let pushRegistration = null;
     let pushWait = null;
     let pushTask = null;
@@ -1055,6 +1114,10 @@
         try { ws.send(JSON.stringify({ type: 'logout' })); } catch { /* a conta segue para a tela de entrada */ }
       }
       stopRecording(true);
+      threadCache.clear();
+      paintedKey = '';
+      outbox.length = 0;
+      try { localStorage.removeItem('iw-threads'); } catch { /* a saída segue */ }
       await sb.auth.signOut();
       if (ws) ws.close();
       chatEl.classList.remove('on', 'thread');
@@ -1078,7 +1141,7 @@
       name.textContent = person.username;
       const preview = document.createElement('span');
       preview.className = 'contact-preview';
-      preview.textContent = person.preview || 'Sem mensagens';
+      preview.textContent = person.preview || (person.previewReady ? 'Sem mensagens' : '');
       main.append(name, preview);
       btn.append(avatar, main);
       if (unread.has(person.id)) {
@@ -1128,6 +1191,19 @@
     }
 
     function renderPeople() {
+      const stamp = [
+        currentId,
+        online.join(','),
+        [...unread].join(','),
+        friends.map((f) => `${f.id}|${f.username}|${f.preview || ''}|${f.previewAt || 0}|${f.previewReady ? 1 : 0}`).join(';'),
+        incoming.map((p) => `${p.id}|${p.username}`).join(','),
+        outgoing.join(','),
+        results.map((p) => `${p.id}|${p.relation}|${p.username}`).join(';'),
+      ].join('#');
+      if (stamp === peopleStamp) return;
+      peopleStamp = stamp;
+      const aside = document.querySelector('aside');
+      const scroll = aside ? aside.scrollTop : 0;
       fill('results', results.map((p) => {
         if (p.relation === 'friend') return personRow(p);
         if (p.relation === 'outgoing') return personRow(p, 'Pendente', null);
@@ -1145,6 +1221,7 @@
         empty.textContent = 'Nenhum contato ainda. Busque um apelido para adicionar.';
         $('friends').appendChild(empty);
       }
+      if (aside) aside.scrollTop = scroll;
     }
 
     function showPeople() {
@@ -1169,12 +1246,19 @@
       showSettings(false);
       stopRecording(true);
       const ticket = ++openTicket;
-      threadReady = false;
       pendingLive.length = 0;
-      const cached = threadCache.get(person.id);
-      if (cached && Date.now() - cached.at < 25 * 60 * 1000) showThread(cached.messages);
-      setThread(person, true);
+      const cached = freshCache(person.id);
+      if (cached) {
+        showThread(cached, '', true);
+        threadReady = true;
+        setThread(person, false);
+        if (!narrow()) $('msgInput').focus();
+      } else {
+        threadReady = false;
+        setThread(person, true);
+      }
       renderPeople();
+      stickToBottom();
       send({ type: 'open', userId: person.id, ticket });
     }
 
@@ -1503,14 +1587,14 @@
     function setComposer(on) {
       $('msgInput').disabled = !on;
       $('attach').disabled = !on;
-      $('mic').disabled = !on || !!recorder;
       $('sendBtn').disabled = !on;
+      $('mic').disabled = recorder ? false : !on;
     }
 
     function messageNode(m, fresh) {
       const el = document.createElement('div');
       const mine = m.from === myId || m.name === myName;
-      el.className = 'msg' + (mine ? ' me' : '') + (fresh ? ' fresh' : '');
+      el.className = 'msg' + (mine ? ' me' : '') + (fresh ? ' fresh' : '') + (m.pending ? ' pending' : '');
       if (m.id) el.dataset.id = m.id;
       el.dataset.text = previewText(m);
       el.dataset.time = String(m.time || 0);
@@ -1523,10 +1607,15 @@
       who.appendChild(time);
       el.appendChild(who);
       const kind = m.kind || 'text';
-      if (kind === 'image' && m.mediaUrl) el.appendChild(mediaView('img', m.mediaUrl, 'Foto'));
-      else if (kind === 'video' && m.mediaUrl) el.appendChild(mediaView('video', m.mediaUrl));
-      else if (kind === 'audio' && m.mediaUrl) el.appendChild(mediaView('audio', m.mediaUrl));
-      else {
+      if (kind === 'image' || kind === 'video' || kind === 'audio') {
+        if (m.mediaUrl) el.appendChild(mediaView(kind === 'image' ? 'img' : kind === 'video' ? 'video' : 'audio', m.mediaUrl, kind === 'image' ? 'Foto' : ''));
+        else {
+          const wait = document.createElement('div');
+          wait.className = 'media-wait';
+          wait.textContent = kind === 'image' ? 'Foto' : kind === 'audio' ? 'Áudio' : 'Vídeo';
+          el.appendChild(wait);
+        }
+      } else {
         const text = document.createElement('div');
         text.textContent = m.text || '';
         el.appendChild(text);
@@ -1542,11 +1631,13 @@
     function addMessage(m) {
       const empty = box.querySelector('.sys');
       if (empty && !box.querySelector('.msg')) empty.remove();
+      const follow = nearBottom();
       box.appendChild(messageNode(m, true));
-      box.scrollTop = box.scrollHeight;
-      paintedKey = '';
+      if (follow) box.scrollTop = box.scrollHeight;
       const cached = currentId && threadCache.get(currentId);
-      if (cached && m.id && !cached.messages.some((item) => item.id === m.id)) cached.messages.push(m);
+      if (cached && ((m.id && !cached.messages.some((item) => item.id === m.id)) || m.pending)) cached.messages.push({ ...m });
+      paintedKey = cached ? threadKey(cached.messages) : '';
+      rememberThreads();
     }
 
     function mediaView(tag, url, alt) {
@@ -1620,6 +1711,7 @@
         const next = entry.messages.filter((item) => item.id !== id);
         if (next.length !== entry.messages.length) threadCache.set(chatId, { at: entry.at, messages: next });
       }
+      rememberThreads();
       paintedKey = '';
       const el = [...box.querySelectorAll('.msg')].find((node) => node.dataset.id === id);
       if (el) el.remove();
@@ -1678,6 +1770,7 @@
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (!$('viewer').hidden) closeViewer();
+      if (recorder) stopRecording(true);
       closeMsgMenu();
     });
 
@@ -1698,13 +1791,71 @@
     }
 
     function threadKey(messages) {
-      return messages.map((m) => `${m.id || ''}|${m.kind || 'text'}|${m.mediaUrl ? 1 : 0}|${m.text || ''}`).join('\n');
+      return messages.map((m) => `${m.id || ''}|${m.kind || 'text'}|${m.mediaUrl ? 1 : 0}|${m.text || ''}|${m.pending ? 1 : 0}`).join('\n');
     }
 
-    function showThread(messages, emptyText) {
+    function freshCache(id) {
+      const cached = threadCache.get(id);
+      if (!cached || Date.now() - cached.at > 7 * 24 * 60 * 60 * 1000) return null;
+      const mediaFresh = Date.now() - cached.at < 20 * 60 * 1000;
+      return mediaFresh ? cached.messages : cached.messages.map((m) => (m.mediaUrl ? { ...m, mediaUrl: '' } : m));
+    }
+
+    function rememberThreads() {
+      clearTimeout(persistTimer);
+      persistTimer = setTimeout(() => {
+        if (!myId) return;
+        const chats = {};
+        let count = 0;
+        for (const [id, entry] of threadCache) {
+          if (count++ >= 30) break;
+          chats[id] = {
+            at: entry.at,
+            messages: entry.messages.slice(-50).filter((m) => !m.pending).map((m) => ({
+              id: m.id || '',
+              from: m.from,
+              name: m.name || '',
+              text: m.text || '',
+              kind: m.kind || 'text',
+              time: m.time || 0,
+            })),
+          };
+        }
+        try { localStorage.setItem('iw-threads', JSON.stringify({ user: myId, chats })); } catch { /* sem espaço */ }
+      }, 250);
+    }
+
+    function restoreThreads() {
+      if (!myId || threadCache.size) return;
+      try {
+        const raw = JSON.parse(localStorage.getItem('iw-threads') || 'null');
+        if (!raw || raw.user !== myId || !raw.chats) return;
+        for (const [id, entry] of Object.entries(raw.chats)) {
+          if (!entry || !Array.isArray(entry.messages)) continue;
+          threadCache.set(id, { at: entry.at || 0, messages: entry.messages.slice(-50) });
+        }
+      } catch { /* cache opcional */ }
+    }
+
+    function nearBottom() {
+      return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    }
+
+    function showThread(messages, emptyText, forceBottom) {
       const key = threadKey(messages);
+      const follow = forceBottom || nearBottom() || !box.querySelector('.msg');
       if (key && key === paintedKey) {
-        box.scrollTop = box.scrollHeight;
+        if (follow) stickToBottom();
+        return;
+      }
+      const existing = [...box.querySelectorAll('.msg')];
+      const samePrefix = existing.length > 0
+        && existing.length <= messages.length
+        && existing.every((node, i) => node.dataset.id && node.dataset.id === messages[i].id);
+      if (samePrefix && messages.length) {
+        messages.slice(existing.length).forEach((m) => box.appendChild(messageNode(m, true)));
+        paintedKey = key;
+        if (follow) stickToBottom();
         return;
       }
       paintedKey = key;
@@ -1718,7 +1869,13 @@
         messages.forEach((m) => frag.appendChild(messageNode(m)));
       }
       box.replaceChildren(frag);
-      box.scrollTop = box.scrollHeight;
+      if (follow) stickToBottom();
+    }
+
+    function stickToBottom() {
+      requestAnimationFrame(() => {
+        box.scrollTop = box.scrollHeight;
+      });
     }
 
     function sameMessage(a, b) {
@@ -1728,29 +1885,96 @@
     function applyThread(m) {
       if (!m.with || m.with.id !== currentId) return;
       if (m.ticket != null && m.ticket !== openTicket) return;
-      const history = m.messages || [];
+      const prevEntry = threadCache.get(m.with.id);
+      const previous = new Map();
+      if (prevEntry && Date.now() - prevEntry.at < 20 * 60 * 1000) {
+        for (const item of prevEntry.messages) if (item.mediaUrl && item.id) previous.set(item.id, item.mediaUrl);
+      }
+      const history = (m.messages || []).map((msg) => (!msg.mediaUrl && previous.has(msg.id) ? { ...msg, mediaUrl: previous.get(msg.id) } : msg));
       const live = pendingLive.splice(0, pendingLive.length);
-      threadCache.set(m.with.id, { at: Date.now(), messages: history.slice() });
+      const kept = (threadCache.get(m.with.id)?.messages || []).filter((item) => item.pending && !history.some((saved) => sameMessage(saved, item) || (item.text && saved.text === item.text && saved.from === item.from)));
+      threadCache.set(m.with.id, { at: Date.now(), messages: history.concat(kept) });
       const last = history[history.length - 1] || live[live.length - 1];
       if (last) notePreview(m.with.id, previewText(last), last.time);
+      const wasReady = threadReady;
       threadReady = true;
       setThread(m.with);
-      showThread(history);
+      showThread(history.concat(kept));
       live.forEach((item) => {
         if (!history.some((saved) => saved.id === item.id || sameMessage(saved, item))) addMessage(item);
       });
       if (live.length) box.querySelector('.sys')?.remove();
+      rememberThreads();
       renderPeople();
-      if (!narrow()) $('msgInput').focus();
+      if (!wasReady && !narrow()) $('msgInput').focus();
+    }
+
+    function applyMedia(m) {
+      if (!m.with) return;
+      const cached = threadCache.get(m.with);
+      for (const item of m.urls || []) {
+        const row = cached && cached.messages.find((msg) => msg.id === item.id);
+        if (row) row.mediaUrl = item.mediaUrl;
+        if (m.with !== currentId || (m.ticket != null && m.ticket !== openTicket)) continue;
+        const node = [...box.children].find((el) => el.dataset && el.dataset.id === item.id);
+        if (!node || node.querySelector('.media')) continue;
+        const kind = (row && row.kind) || 'image';
+        const media = mediaView(kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'img', item.mediaUrl, kind === 'image' ? 'Foto' : '');
+        const wait = node.querySelector('.media-wait');
+        if (wait) wait.replaceWith(media);
+        else node.insertBefore(media, node.children[1] || null);
+      }
+      if (cached && m.with === currentId && (m.ticket == null || m.ticket === openTicket)) paintedKey = threadKey(cached.messages);
+      rememberThreads();
+    }
+
+    function replacePending(m) {
+      const pending = [...box.querySelectorAll('.msg.pending')].find((node) => node.dataset.text === previewText(m));
+      if (!pending || m.from !== myId) return false;
+      pending.classList.remove('pending');
+      if (m.id) pending.dataset.id = m.id;
+      pending.dataset.time = String(m.time || 0);
+      const time = pending.querySelector('.time');
+      if (time) time.textContent = fmt(m.time);
+      const cached = threadCache.get(currentId);
+      if (cached) {
+        const item = cached.messages.find((row) => row.pending && row.text === m.text && row.from === m.from);
+        if (item) {
+          item.id = m.id;
+          item.time = m.time;
+          item.pending = false;
+          item.mediaUrl = m.mediaUrl || '';
+        }
+        paintedKey = threadKey(cached.messages);
+      }
+      rememberThreads();
+      return true;
     }
 
     function startChat() {
       loginEl.style.display = 'none';
       chatEl.classList.add('on');
       active = true; retry = 0;
+      fitScreen();
       syncNotifyButton();
       prepareNotifications();
       connect();
+    }
+
+    function fitScreen() {
+      if (!narrow()) {
+        chatEl.style.height = '';
+        return;
+      }
+      const view = window.visualViewport;
+      const height = view ? view.height : window.innerHeight;
+      chatEl.style.height = `${Math.round(height)}px`;
+    }
+
+    window.addEventListener('resize', fitScreen);
+    if (window.visualViewport) {
+      visualViewport.addEventListener('resize', fitScreen);
+      visualViewport.addEventListener('scroll', fitScreen);
     }
 
     async function connect() {
@@ -1780,13 +2004,23 @@
         } else if (m.type === 'welcome') {
           myName = m.name;
           myId = m.id;
+          restoreThreads();
           subscribePush().then((result) => {
             if (result === 'missing' || !chatEl.classList.contains('settings')) return;
             settingsNote(result === 'saved' ? '' : pushNote(result));
           });
-          if (!currentId) showThread([]);
+          if (currentId) {
+            const cached = freshCache(currentId);
+            if (cached && !threadReady) {
+              showThread(cached, '', true);
+              threadReady = true;
+              setThread({ id: currentId, username: $('peer').textContent }, false);
+            }
+            send({ type: 'open', userId: currentId, ticket: openTicket });
+          } else showThread([]);
         } else if (m.type === 'roster') {
-          friends = m.friends || [];
+          const previewReady = !!m.previews;
+          friends = (m.friends || []).map((friend) => ({ ...friend, previewReady }));
           incoming = m.incoming || [];
           outgoing = m.outgoing || [];
           online = m.online || [];
@@ -1804,16 +2038,24 @@
           renderPeople();
         } else if (m.type === 'thread') {
           applyThread(m);
+        } else if (m.type === 'media') {
+          applyMedia(m);
         } else if (m.type === 'message') {
           const other = m.from === myId ? m.to : m.from;
           notePreview(other, previewText(m), m.time);
           if (other === currentId && threadReady) {
-            addMessage(m);
+            if (!replacePending(m)) addMessage(m);
             renderPeople();
           } else if (other === currentId) pendingLive.push(m);
           else {
-            const cached = threadCache.get(other);
-            if (cached && m.id && !cached.messages.some((item) => item.id === m.id)) cached.messages.push(m);
+            let cached = threadCache.get(other);
+            if (!cached) {
+              cached = { at: Date.now(), messages: [] };
+              threadCache.set(other, cached);
+            }
+            if (m.id && !cached.messages.some((item) => item.id === m.id)) cached.messages.push(m);
+            cached.at = Date.now();
+            rememberThreads();
             if (m.from !== myId) {
               unread.add(other);
               renderPeople();
@@ -1825,6 +2067,13 @@
           forgetMessage(m.id);
         } else if (m.type === 'notice') {
           hint(m.text);
+          const pending = [...box.querySelectorAll('.msg.pending')].pop();
+          if (pending && currentId) {
+            pending.remove();
+            const cached = threadCache.get(currentId);
+            if (cached) cached.messages = cached.messages.filter((row) => !row.pending);
+            paintedKey = cached ? threadKey(cached.messages) : '';
+          }
           if (currentId) {
             const el = document.createElement('div');
             el.className = 'sys';
@@ -1855,9 +2104,26 @@
       const input = $('msgInput');
       const text = input.value.trim();
       if (!text || !currentId || !threadReady) return;
-      send({ type: 'message', to: currentId, text, kind: 'text' });
       input.value = '';
+      addMessage({ from: myId, name: myName, text, kind: 'text', time: Date.now(), pending: true });
+      outbox.push({ type: 'message', to: currentId, text, kind: 'text' });
+      pumpOutbox();
     });
+
+    function pumpOutbox() {
+      if (pumping || !outbox.length) return;
+      const wait = 300 - (Date.now() - lastSend);
+      if (wait > 0) {
+        pumping = true;
+        setTimeout(() => { pumping = false; pumpOutbox(); }, wait);
+        return;
+      }
+      lastSend = Date.now();
+      send(outbox.shift());
+      if (!outbox.length) return;
+      pumping = true;
+      setTimeout(() => { pumping = false; pumpOutbox(); }, 300);
+    }
 
     const MEDIA_TYPES = {
       'image/jpeg': ['image', 'jpg', 8],
@@ -1964,12 +2230,89 @@
     let recorder = null;
     let recordStream = null;
     let discardRecording = false;
+    let recordAudio = null;
+    let recordAnalyser = null;
+    let recordAnim = 0;
+    let recordTicker = 0;
+    let recordStarted = 0;
+
+    function audioFile(blob) {
+      const type = blob.type || 'audio/webm';
+      const ext = type.includes('mp4') || type.includes('aac') || type.includes('m4a') ? 'm4a' : 'webm';
+      return new File([blob], `audio.${ext}`, { type: type.includes('mp4') ? 'audio/mp4' : type.includes('aac') ? 'audio/aac' : 'audio/webm' });
+    }
+
+    function paintWave() {
+      const canvas = $('recordWave');
+      const width = canvas.clientWidth || 180;
+      const height = 36;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (canvas.width !== Math.floor(width * dpr)) {
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      const bars = 28;
+      const gap = 3;
+      const barW = Math.max(2, (width - gap * (bars - 1)) / bars);
+      const levels = new Uint8Array(bars);
+      if (recordAnalyser) {
+        const raw = new Uint8Array(recordAnalyser.frequencyBinCount);
+        recordAnalyser.getByteFrequencyData(raw);
+        for (let i = 0; i < bars; i += 1) levels[i] = raw[Math.floor(i * raw.length / bars)] || 0;
+      } else {
+        for (let i = 0; i < bars; i += 1) levels[i] = 40 + Math.abs(Math.sin(Date.now() / 180 + i)) * 160;
+      }
+      ctx.fillStyle = '#1f4eff';
+      for (let i = 0; i < bars; i += 1) {
+        const barH = Math.max(3, (levels[i] / 255) * (height - 6));
+        const x = i * (barW + gap);
+        const y = (height - barH) / 2;
+        ctx.fillRect(x, y, barW, barH);
+      }
+    }
+
+    function loopWave() {
+      paintWave();
+      recordAnim = requestAnimationFrame(loopWave);
+    }
+
+    function formatRecordTime(ms) {
+      const total = Math.floor(ms / 1000);
+      return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+    }
+
+    function endRecordingUi() {
+      cancelAnimationFrame(recordAnim);
+      clearInterval(recordTicker);
+      recordAnalyser = null;
+      if (recordAudio) {
+        recordAudio.close().catch(() => {});
+        recordAudio = null;
+      }
+      $('msgForm').classList.remove('recording');
+      $('recordBar').hidden = true;
+      $('recordTime').textContent = '0:00';
+      $('mic').classList.remove('rec');
+      $('mic').setAttribute('aria-label', 'Gravar áudio');
+      $('mic').disabled = !threadReady;
+    }
 
     function stopRecording(discard) {
-      if (!recorder) return;
       discardRecording = !!discard;
-      recorder.stop();
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.stop();
+        return;
+      }
+      if (recordStream) recordStream.getTracks().forEach((track) => track.stop());
+      recordStream = null;
+      recorder = null;
+      endRecordingUi();
     }
+
+    $('recordCancel').onclick = () => stopRecording(true);
 
     $('mic').onclick = async () => {
       if ($('mic').disabled && !recorder) return;
@@ -1978,32 +2321,57 @@
         return;
       }
       if (!currentId || !threadReady || !navigator.mediaDevices) return;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
       try {
+        recordAudio = AudioCtx ? new AudioCtx() : null;
+        if (recordAudio) await recordAudio.resume();
         recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch {
+        if (recordAudio) recordAudio.close().catch(() => {});
+        recordAudio = null;
         threadNote('Permita o microfone para gravar um áudio.');
         return;
       }
-      const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
-      recorder = new MediaRecorder(recordStream, mime ? { mimeType: mime } : undefined);
-      const chunks = [];
-      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-      recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+      if (typeof MediaRecorder === 'undefined') {
         recordStream.getTracks().forEach((track) => track.stop());
         recordStream = null;
+        if (recordAudio) recordAudio.close().catch(() => {});
+        recordAudio = null;
+        threadNote('Este aparelho não grava áudio neste navegador.');
+        return;
+      }
+      if (recordAudio) {
+        recordAnalyser = recordAudio.createAnalyser();
+        recordAnalyser.fftSize = 64;
+        recordAudio.createMediaStreamSource(recordStream).connect(recordAnalyser);
+      }
+      const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/aac'];
+      const mime = types.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+      recorder = new MediaRecorder(recordStream, mime ? { mimeType: mime } : undefined);
+      const chunks = [];
+      const chosen = recorder.mimeType || mime || 'audio/webm';
+      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: chosen });
+        const sendIt = !discardRecording && blob.size > 800;
+        if (recordStream) recordStream.getTracks().forEach((track) => track.stop());
+        recordStream = null;
         recorder = null;
-        $('mic').setAttribute('aria-label', 'Gravar áudio');
-        $('mic').classList.remove('rec');
-        $('mic').disabled = !threadReady;
-        if (!discardRecording && blob.size > 800) {
-          uploadMedia(new File([blob], 'audio.webm', { type: blob.type || 'audio/webm' }));
-        }
         discardRecording = false;
+        endRecordingUi();
+        if (sendIt) uploadMedia(audioFile(blob));
       };
       discardRecording = false;
+      recordStarted = Date.now();
+      $('recordTime').textContent = '0:00';
+      $('recordBar').hidden = false;
+      $('msgForm').classList.add('recording');
+      recordTicker = setInterval(() => {
+        $('recordTime').textContent = formatRecordTime(Date.now() - recordStarted);
+      }, 250);
+      loopWave();
       recorder.start();
-      $('mic').setAttribute('aria-label', 'Parar gravação');
+      $('mic').setAttribute('aria-label', 'Enviar áudio');
       $('mic').classList.add('rec');
     };
 
@@ -2024,10 +2392,11 @@
 
     document.addEventListener('visibilitychange', () => {
       chatEl.classList.toggle('concealed', document.visibilityState !== 'visible');
+      fitScreen();
       resumeConnection();
     });
-    document.addEventListener('resume', resumeConnection);
-    window.addEventListener('pageshow', resumeConnection);
+    document.addEventListener('resume', () => { fitScreen(); resumeConnection(); });
+    window.addEventListener('pageshow', () => { fitScreen(); resumeConnection(); });
     box.addEventListener('copy', (e) => e.preventDefault());
     box.addEventListener('dragstart', (e) => e.preventDefault());
 

@@ -154,6 +154,8 @@ begin
 end;
 $$;
 
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
@@ -251,7 +253,7 @@ $$;
 create or replace function public.drop_push_endpoint(target text)
 returns void
 language plpgsql
-security definer
+security invoker
 set search_path = public
 as $$
 begin
