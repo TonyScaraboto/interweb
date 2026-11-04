@@ -20,7 +20,7 @@ const MAX_PAYLOAD = 8 * 1024;
 const MAX_CONNECTIONS = 200;
 const MAX_SOCKETS_PER_USER = 4;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const PACE_MS = { search: 400, friend_request: 500, friend_respond: 500, open: 300, hide: 300 };
+const PACE_MS = { search: 400, friend_request: 500, friend_respond: 500, open: 300, hide: 300, group_create: 1000, group_leave: 500, library: 500, thread_search: 400, block: 500, unblock: 500, clear: 1000 };
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -185,7 +185,7 @@ function fail(ws, error) {
 }
 
 function missingColumn(error) {
-  return error?.code === '42703';
+  return error?.code === '42703' || error?.code === 'PGRST204';
 }
 
 async function recentMessages(db, id) {
@@ -379,14 +379,22 @@ function rosterPayload(user, linked, previews) {
     incoming: social.incoming,
     outgoing: social.outgoing.map((p) => p.id),
     online,
+    groups: social.groups || [],
+    blocked: social.blocked || [],
     previews: !!previews,
   };
 }
 
 async function publishRoster(user) {
   const gen = (user.rosterGen = (user.rosterGen || 0) + 1);
-  const social = await rosterCore(user.db, user.id);
+  const [social, groups, blocked] = await Promise.all([
+    rosterCore(user.db, user.id),
+    loadGroups(user.db, user.id),
+    loadBlocked(user.db, user.id),
+  ]);
   if (user.rosterGen !== gen) return 0;
+  social.groups = groups;
+  social.blocked = blocked;
   user.social = social;
   sendTo(user.id, rosterPayload(user, null, false));
   return gen;
@@ -394,7 +402,10 @@ async function publishRoster(user) {
 
 async function enrichRoster(user, gen) {
   if (!gen || !user.social || user.rosterGen !== gen) return;
-  await attachPreviews(user.db, user.id, user.social.friends);
+  await Promise.all([
+    attachPreviews(user.db, user.id, user.social.friends),
+    attachGroupPreviews(user.db, user.social.groups || []),
+  ]);
   if (user.rosterGen !== gen) return;
   const linked = await accountConnected(user.db, user.social.friends.map((friend) => friend.id));
   if (user.rosterGen !== gen) return;
@@ -430,21 +441,53 @@ async function searchUsers(ws, user, query) {
     .neq('id', user.id)
     .limit(8);
   if (error) throw error;
-  const social = user.social || { friends: [], incoming: [], outgoing: [] };
+  const social = user.social || { friends: [], incoming: [], outgoing: [], blocked: [] };
   const relation = (id) => {
+    if ((social.blocked || []).some((person) => person.id === id)) return 'blocked';
     if (social.friends.some((f) => f.id === id)) return 'friend';
     if (social.incoming.some((f) => f.id === id)) return 'incoming';
     if (social.outgoing.some((f) => f.id === id)) return 'outgoing';
     return 'none';
   };
-  send(ws, {
-    type: 'search',
-    results: (data || []).map((p) => ({ id: p.id, username: p.username, relation: relation(p.id) })),
-  });
+  const results = await Promise.all((data || []).map(async (person) => {
+    let state = relation(person.id);
+    if (state === 'none' && await blockedPair(user.db, user.id, person.id)) state = 'unavailable';
+    return { id: person.id, username: person.username, relation: state };
+  }));
+  send(ws, { type: 'search', results });
+}
+
+async function blockedPair(db, a, b) {
+  const { data, error } = await db.rpc('users_blocked', { a, b });
+  if (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+  return data === true;
+}
+
+async function loadBlocked(db, id) {
+  const { data, error } = await db.from('blocks').select('blocked').eq('blocker', id);
+  if (error) {
+    if (isMissing(error)) return [];
+    throw error;
+  }
+  const ids = (data || []).map((row) => row.blocked);
+  if (!ids.length) return [];
+  const { data: people, error: namesError } = await db.from('profiles').select('id, username').in('id', ids);
+  if (namesError) throw namesError;
+  const names = new Map((people || []).map((person) => [person.id, person.username]));
+  return ids
+    .map((blockedId) => ({ id: blockedId, username: names.get(blockedId) || 'usuário' }))
+    .sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
 }
 
 async function addFriend(user, otherId) {
   if (!UUID.test(otherId) || otherId === user.id) return;
+  if (await blockedPair(user.db, user.id, otherId)) {
+    sendTo(user.id, { type: 'notice', text: 'Não foi possível adicionar essa pessoa.' });
+    return;
+  }
   await pushRoster(user);
   if (isFriend(user, otherId)) return;
   const incoming = (user.social.incoming || []).some((p) => p.id === otherId);
@@ -471,6 +514,10 @@ async function addFriend(user, otherId) {
 
 async function respondFriend(user, otherId, accept) {
   if (!UUID.test(otherId)) return;
+  if (accept && await blockedPair(user.db, user.id, otherId)) {
+    sendTo(user.id, { type: 'notice', text: 'Não foi possível adicionar essa pessoa.' });
+    return;
+  }
   if (accept) {
     const { error } = await user.db
       .from('friendships')
@@ -491,8 +538,318 @@ async function respondFriend(user, otherId, accept) {
   if (peer) await pushRoster(peer);
 }
 
+async function blockUser(user, otherId) {
+  if (!UUID.test(otherId) || otherId === user.id) return;
+  const peer = [...users.values()].find((item) => item.id === otherId);
+  const { error } = await user.db.from('blocks').insert({ blocker: user.id, blocked: otherId });
+  if (error && error.code !== '23505') {
+    if (isMissing(error)) {
+      sendTo(user.id, { type: 'notice', text: 'Para bloquear, rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
+      return;
+    }
+    throw error;
+  }
+  const { error: dropError } = await user.db
+    .from('friendships')
+    .delete()
+    .or(`and(requester.eq.${user.id},addressee.eq.${otherId}),and(requester.eq.${otherId},addressee.eq.${user.id})`);
+  if (dropError) throw dropError;
+  await pushRoster(user);
+  if (peer) await pushRoster(peer);
+  sendTo(user.id, { type: 'blocked', userId: otherId });
+}
+
+async function unblockUser(user, otherId) {
+  if (!UUID.test(otherId)) return;
+  const { error } = await user.db.from('blocks').delete().eq('blocker', user.id).eq('blocked', otherId);
+  if (error) {
+    if (isMissing(error)) return;
+    throw error;
+  }
+  await pushRoster(user);
+}
+
+async function loadGroups(db, id) {
+  const { data, error } = await db
+    .from('chat_group_members')
+    .select('group_id, chat_groups(id, name)')
+    .eq('user_id', id);
+  if (error) {
+    if (isMissing(error)) return [];
+    throw error;
+  }
+  const groups = [];
+  for (const row of data || []) {
+    const group = row.chat_groups;
+    if (!group) continue;
+    groups.push({ id: group.id, name: group.name, members: [], preview: '', previewAt: 0 });
+  }
+  if (!groups.length) return [];
+  const { data: people, error: peopleError } = await db
+    .from('chat_group_members')
+    .select('group_id, user_id, profiles(username)')
+    .in('group_id', groups.map((group) => group.id));
+  if (peopleError) throw peopleError;
+  for (const row of people || []) {
+    const group = groups.find((item) => item.id === row.group_id);
+    if (!group) continue;
+    group.members.push({ id: row.user_id, username: row.profiles?.username || 'usuário' });
+  }
+  for (const group of groups) group.members.sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
+  return groups;
+}
+
+async function attachGroupPreviews(db, groups) {
+  if (!groups.length) return;
+  const { data, error } = await db
+    .from('chat_group_messages')
+    .select('group_id, body, kind, created_at')
+    .in('group_id', groups.map((group) => group.id))
+    .order('created_at', { ascending: false })
+    .limit(80);
+  if (error) {
+    if (isMissing(error)) return;
+    throw error;
+  }
+  for (const group of groups) {
+    const hit = (data || []).find((row) => row.group_id === group.id);
+    group.preview = hit ? mediaLabel(hit) : '';
+    group.previewAt = hit ? Date.parse(hit.created_at) : 0;
+  }
+}
+
+function knownGroup(user, groupId) {
+  return (user.social?.groups || []).find((group) => group.id === groupId) || null;
+}
+
+async function createGroup(user, name, memberIds) {
+  const title = clean(name, 32);
+  const ids = [...new Set((Array.isArray(memberIds) ? memberIds : []).filter((id) => UUID.test(id) && id !== user.id))];
+  if (!title) return sendTo(user.id, { type: 'notice', text: 'Dê um nome ao grupo.' });
+  if (ids.length < 1 || ids.length > 4) {
+    return sendTo(user.id, { type: 'notice', text: 'Escolha de 1 a 4 amigos. O grupo fica com no máximo 5 pessoas.' });
+  }
+  if (!ids.every((id) => isFriend(user, id))) {
+    return sendTo(user.id, { type: 'notice', text: 'Só dá para criar um grupo com amigos aceitos.' });
+  }
+  const { data: created, error } = await user.db
+    .from('chat_groups')
+    .insert({ name: title, created_by: user.id })
+    .select('id')
+    .single();
+  if (error) throw error;
+  const { error: memberError } = await user.db.from('chat_group_members').insert(
+    [user.id, ...ids].map((userId) => ({ group_id: created.id, user_id: userId })),
+  );
+  if (memberError) {
+    await user.db.from('chat_groups').delete().eq('id', created.id);
+    if (memberError.code === '23514') {
+      return sendTo(user.id, { type: 'notice', text: 'O grupo fica com no máximo 5 pessoas.' });
+    }
+    throw memberError;
+  }
+  const members = [
+    { id: user.id, username: user.name },
+    ...ids.map((id) => ({ id, username: user.social.friends.find((friend) => friend.id === id)?.username || 'usuário' })),
+  ].sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
+  const group = { id: created.id, name: title, members, preview: '', previewAt: 0 };
+  sendTo(user.id, { type: 'group_created', group });
+  await pushRoster(user);
+  for (const id of ids) {
+    const peer = [...users.values()].find((item) => item.id === id);
+    if (peer) await pushRoster(peer);
+  }
+}
+
+async function leaveGroup(user, groupId) {
+  if (!UUID.test(groupId) || !knownGroup(user, groupId)) {
+    return sendTo(user.id, { type: 'notice', text: 'Você não participa deste grupo.' });
+  }
+  const group = knownGroup(user, groupId);
+  const { error } = await user.db.from('chat_group_members').delete().eq('group_id', groupId).eq('user_id', user.id);
+  if (error) throw error;
+  await pushRoster(user);
+  for (const member of group.members) {
+    if (member.id === user.id) continue;
+    const peer = [...users.values()].find((item) => item.id === member.id);
+    if (peer) await pushRoster(peer);
+  }
+}
+
+async function openGroup(ws, user, groupId, ticket) {
+  const group = knownGroup(user, groupId);
+  if (!UUID.test(groupId) || !group) {
+    send(ws, { type: 'notice', text: 'Você não participa deste grupo.' });
+    return;
+  }
+  let { data, error } = await user.db
+    .from('chat_group_messages')
+    .select('id, sender, body, kind, media_path, created_at, reply_to')
+    .eq('group_id', groupId)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error && missingColumn(error)) {
+    ({ data, error } = await user.db
+      .from('chat_group_messages')
+      .select('id, sender, body, kind, media_path, created_at')
+      .eq('group_id', groupId)
+      .order('created_at', { ascending: false })
+      .limit(50));
+  }
+  if (error) throw error;
+  const names = new Map(group.members.map((member) => [member.id, member.username]));
+  const rows = (data || []).slice().reverse();
+  const quotes = await replyMap(user.db, 'chat_group_messages', rows, (sender) => (
+    sender === user.id ? user.name : (names.get(sender) || 'usuário')
+  ));
+  const messages = rows.map((row) => ({
+    id: row.id,
+    from: row.sender,
+    name: row.sender === user.id ? user.name : (names.get(row.sender) || 'usuário'),
+    text: row.body || '',
+    kind: row.kind || 'text',
+    mediaUrl: '',
+    reply: quotes.get(row.reply_to) || null,
+    time: Date.parse(row.created_at),
+  }));
+  send(ws, { type: 'thread', group, messages, ticket });
+  const paths = rows.map((row) => row.media_path).filter(Boolean);
+  if (!paths.length || ws.readyState !== 1) return;
+  const signed = await signMany(user.db, paths);
+  const urls = [];
+  for (const row of rows) {
+    const mediaUrl = row.media_path && signed.get(row.media_path);
+    if (mediaUrl) urls.push({ id: row.id, mediaUrl });
+  }
+  if (urls.length && ws.readyState === 1) send(ws, { type: 'media', with: groupId, ticket, urls });
+}
+
+async function outgoing(user, text, kind, mediaPath) {
+  const safeKind = ['image', 'audio', 'video'].includes(kind) ? kind : 'text';
+  const body = clean(text, MAX_TEXT);
+  if (safeKind === 'text') {
+    if (!body) return null;
+    return { safeKind, body, mediaPath: '' };
+  }
+  if (!validMediaPath(user.id, safeKind, mediaPath)) {
+    sendTo(user.id, { type: 'notice', text: 'Não foi possível enviar este arquivo.' });
+    return null;
+  }
+  const fileName = mediaPath.split('/')[1];
+  const { data: files, error: listError } = await user.db.storage.from('chat-media').list(user.id, { search: fileName, limit: 5 });
+  if (listError) throw listError;
+  if (!(files || []).some((file) => file.name === fileName)) {
+    sendTo(user.id, { type: 'notice', text: 'O arquivo não chegou ao armazenamento.' });
+    return null;
+  }
+  return { safeKind, body, mediaPath };
+}
+
+async function quoteRow(db, table, replyId, belongs) {
+  if (!replyId || !UUID.test(replyId)) return null;
+  const columns = table === 'chat_group_messages'
+    ? 'id, sender, body, kind, group_id'
+    : 'id, sender, body, kind, recipient';
+  const { data, error } = await db.from(table).select(columns).eq('id', replyId).maybeSingle();
+  if (error) {
+    if (missingColumn(error)) {
+      const plainColumns = table === 'chat_group_messages' ? 'id, sender, body, group_id' : 'id, sender, body, recipient';
+      const plain = await db.from(table).select(plainColumns).eq('id', replyId).maybeSingle();
+      if (plain.error || !plain.data || !belongs(plain.data)) return null;
+      return { ...plain.data, kind: 'text' };
+    }
+    if (isMissing(error)) return null;
+    throw error;
+  }
+  if (!data || !belongs(data)) return null;
+  return data;
+}
+
+function quotePayload(row, name) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    from: row.sender,
+    name: name || 'usuário',
+    text: row.body || '',
+    kind: row.kind || 'text',
+  };
+}
+
+async function replyMap(db, table, rows, nameFor) {
+  const ids = [...new Set(rows.map((row) => row.reply_to).filter(Boolean))];
+  if (!ids.length) return new Map();
+  const { data, error } = await db.from(table).select('id, sender, body, kind').in('id', ids);
+  if (error) {
+    if (missingColumn(error) || isMissing(error)) return new Map();
+    throw error;
+  }
+  const map = new Map();
+  for (const row of data || []) map.set(row.id, quotePayload(row, nameFor(row.sender)));
+  return map;
+}
+
+async function sendGroupMessage(user, groupId, text, kind, mediaPath, replyTo) {
+  const group = knownGroup(user, groupId);
+  if (!UUID.test(groupId) || !group) {
+    return sendTo(user.id, { type: 'notice', text: 'Você não participa deste grupo.' });
+  }
+  const ready = await outgoing(user, text, kind, mediaPath);
+  if (!ready) return;
+  const quoted = await quoteRow(
+    user.db,
+    'chat_group_messages',
+    replyTo,
+    (row) => row.group_id === groupId,
+  );
+  const quoteName = quoted && (quoted.sender === user.id
+    ? user.name
+    : (group.members.find((member) => member.id === quoted.sender)?.username || 'usuário'));
+  const insertRow = {
+    group_id: groupId,
+    sender: user.id,
+    body: ready.body || null,
+    kind: ready.safeKind,
+    media_path: ready.safeKind === 'text' ? null : ready.mediaPath,
+  };
+  if (quoted) insertRow.reply_to = quoted.id;
+  let { data, error } = await user.db.from('chat_group_messages').insert(insertRow).select('id, created_at').single();
+  if (error && missingColumn(error) && insertRow.reply_to) {
+    delete insertRow.reply_to;
+    ({ data, error } = await user.db.from('chat_group_messages').insert(insertRow).select('id, created_at').single());
+  }
+  if (error) throw error;
+  const message = {
+    type: 'message',
+    id: data.id,
+    from: user.id,
+    groupId,
+    groupName: group.name,
+    name: user.name,
+    text: ready.body,
+    kind: ready.safeKind,
+    mediaUrl: '',
+    reply: quotePayload(quoted, quoteName),
+    time: Date.parse(data.created_at),
+  };
+  for (const member of group.members) sendTo(member.id, message);
+  if (ready.mediaPath) {
+    await Promise.all(group.members.map(async (member) => {
+      const peer = member.id === user.id ? user : [...users.values()].find((item) => item.id === member.id);
+      if (!peer?.db) return;
+      const mediaUrl = await signMedia(peer.db, ready.mediaPath);
+      if (mediaUrl) sendTo(member.id, { type: 'media', with: groupId, urls: [{ id: data.id, mediaUrl }] });
+    }));
+  }
+  await Promise.all(group.members.filter((member) => member.id !== user.id && !stillOnline(member.id)).map((member) => pushOffline(user, member.id, {
+    title: group.name,
+    body: `${user.name}: ${previewBody(ready.safeKind, ready.body) || 'Nova mensagem'}`,
+    from: groupId,
+  })));
+}
+
 async function openThread(ws, user, otherId, ticket) {
-  if (!UUID.test(otherId) || !isFriend(user, otherId)) {
+  if (!UUID.test(otherId) || !isFriend(user, otherId) || await blockedPair(user.db, user.id, otherId)) {
     send(ws, { type: 'notice', text: 'Só dá para conversar com um amigo aceito.' });
     return;
   }
@@ -502,7 +859,7 @@ async function openThread(ws, user, otherId, ticket) {
     hiddenIds(user.db, user.id),
     user.db
       .from('direct_messages')
-      .select('id, sender, body, kind, media_path, created_at')
+      .select('id, sender, body, kind, media_path, created_at, reply_to')
       .or(pair)
       .order('created_at', { ascending: false })
       .limit(50),
@@ -518,6 +875,9 @@ async function openThread(ws, user, otherId, ticket) {
   }
   if (error) throw error;
   const rows = (data || []).filter((m) => !hidden.has(m.id)).reverse();
+  const quotes = await replyMap(user.db, 'direct_messages', rows, (sender) => (
+    sender === user.id ? user.name : friend.username
+  ));
   const messages = rows.map((m) => ({
     id: m.id,
     from: m.sender,
@@ -525,6 +885,7 @@ async function openThread(ws, user, otherId, ticket) {
     text: m.body || '',
     kind: m.kind || 'text',
     mediaUrl: '',
+    reply: quotes.get(m.reply_to) || null,
     time: Date.parse(m.created_at),
   }));
   send(ws, { type: 'thread', with: friend, messages, ticket });
@@ -554,7 +915,8 @@ async function hideMessage(ws, user, messageId) {
       .maybeSingle());
   }
   if (error) throw error;
-  if (!data || (data.sender !== user.id && data.recipient !== user.id)) {
+  if (!data) return hideGroupMessage(ws, user, messageId);
+  if (data.sender !== user.id && data.recipient !== user.id) {
     send(ws, { type: 'notice', text: 'Não foi possível apagar esta mensagem.' });
     return;
   }
@@ -582,35 +944,212 @@ async function hideMessage(ws, user, messageId) {
   if (peer) await pushRoster(peer);
 }
 
-async function sendMessage(user, otherId, text, kind, mediaPath) {
-  if (!UUID.test(otherId) || !isFriend(user, otherId)) {
+async function hideGroupMessage(ws, user, messageId) {
+  const { data, error } = await user.db
+    .from('chat_group_messages')
+    .select('id, group_id, sender, media_path')
+    .eq('id', messageId)
+    .maybeSingle();
+  if (error) {
+    if (isMissing(error)) {
+      send(ws, { type: 'notice', text: 'Não foi possível apagar esta mensagem.' });
+      return;
+    }
+    throw error;
+  }
+  if (!data) {
+    send(ws, { type: 'notice', text: 'Não foi possível apagar esta mensagem.' });
+    return;
+  }
+  const { data: members, error: memberError } = await user.db
+    .from('chat_group_members')
+    .select('user_id')
+    .eq('group_id', data.group_id);
+  if (memberError) throw memberError;
+  if (!(members || []).some((member) => member.user_id === user.id)) {
+    send(ws, { type: 'notice', text: 'Não foi possível apagar esta mensagem.' });
+    return;
+  }
+  if (data.media_path) {
+    const { error: storageError } = await user.db.storage.from('chat-media').remove([data.media_path]);
+    if (storageError) console.error(storageError.message || storageError);
+  }
+  const { error: delError } = await user.db.from('chat_group_messages').delete().eq('id', messageId);
+  if (delError) throw delError;
+  for (const member of members || []) sendTo(member.user_id, { type: 'message_hidden', id: messageId });
+}
+
+function personName(user, group, sender) {
+  if (sender === user.id) return user.name;
+  const member = (group?.members || []).find((item) => item.id === sender);
+  return member?.username || 'usuário';
+}
+
+async function listLibrary(ws, user, data) {
+  const groupId = typeof data.groupId === 'string' ? data.groupId : '';
+  const otherId = typeof data.userId === 'string' ? data.userId : '';
+  let rows = [];
+  let subject = '';
+  let group = null;
+  if (groupId) {
+    if (!UUID.test(groupId)) return;
+    group = (user.social?.groups || []).find((item) => item.id === groupId);
+    if (!group) return;
+    subject = groupId;
+    const { data: found, error } = await user.db
+      .from('chat_group_messages')
+      .select('id, sender, body, kind, media_path, created_at')
+      .eq('group_id', groupId)
+      .in('kind', ['image', 'audio', 'video'])
+      .order('created_at', { ascending: false })
+      .limit(60);
+    if (error) throw error;
+    rows = found || [];
+  } else {
+    if (!UUID.test(otherId) || !isFriend(user, otherId)) return;
+    subject = otherId;
+    const pair = `and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`;
+    const { data: found, error } = await user.db
+      .from('direct_messages')
+      .select('id, sender, body, kind, media_path, created_at')
+      .or(pair)
+      .in('kind', ['image', 'audio', 'video'])
+      .order('created_at', { ascending: false })
+      .limit(60);
+    if (error) throw error;
+    rows = found || [];
+  }
+  const signed = await signMany(user.db, rows.map((row) => row.media_path));
+  const friend = user.social?.friends?.find((item) => item.id === otherId);
+  send(ws, {
+    type: 'library',
+    with: subject,
+    items: rows.map((row) => ({
+      id: row.id,
+      from: row.sender,
+      name: group ? personName(user, group, row.sender) : (row.sender === user.id ? user.name : (friend?.username || 'usuário')),
+      kind: row.kind,
+      text: row.body || '',
+      mediaUrl: signed.get(row.media_path) || '',
+      time: Date.parse(row.created_at),
+    })),
+  });
+}
+
+async function searchThread(ws, user, data) {
+  const query = clean(data.query, 40);
+  const groupId = typeof data.groupId === 'string' ? data.groupId : '';
+  const otherId = typeof data.userId === 'string' ? data.userId : '';
+  const subject = groupId || otherId;
+  if (query.length < 2) return send(ws, { type: 'thread_search', with: subject, query, results: [] });
+  const like = `%${escapeLike(query)}%`;
+  let rows = [];
+  if (groupId) {
+    if (!UUID.test(groupId) || !(user.social?.groups || []).some((item) => item.id === groupId)) return;
+    const { data: found, error } = await user.db
+      .from('chat_group_messages')
+      .select('id, sender, body, created_at')
+      .eq('group_id', groupId)
+      .eq('kind', 'text')
+      .ilike('body', like)
+      .order('created_at', { ascending: false })
+      .limit(40);
+    if (error) throw error;
+    rows = found || [];
+  } else {
+    if (!UUID.test(otherId) || !isFriend(user, otherId)) return;
+    const pair = `and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`;
+    const { data: found, error } = await user.db
+      .from('direct_messages')
+      .select('id, sender, body, created_at')
+      .or(pair)
+      .eq('kind', 'text')
+      .ilike('body', like)
+      .order('created_at', { ascending: false })
+      .limit(40);
+    if (error) throw error;
+    rows = found || [];
+  }
+  send(ws, {
+    type: 'thread_search',
+    with: subject,
+    query,
+    results: rows.map((row) => ({
+      id: row.id,
+      from: row.sender,
+      text: row.body || '',
+      time: Date.parse(row.created_at),
+    })),
+  });
+}
+
+async function clearThread(user, otherId) {
+  if (!UUID.test(otherId) || otherId === user.id || !isFriend(user, otherId)) {
+    return sendTo(user.id, { type: 'notice', text: 'Não foi possível apagar esta conversa.' });
+  }
+  const pair = `and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`;
+  const rows = [];
+  for (let from = 0; from < 5000; from += 200) {
+    const { data, error } = await user.db
+      .from('direct_messages')
+      .select('id, media_path')
+      .or(pair)
+      .range(from, from + 199);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < 200) break;
+  }
+  const paths = rows.map((row) => row.media_path).filter(Boolean);
+  for (let index = 0; index < paths.length; index += 50) {
+    const chunk = paths.slice(index, index + 50);
+    const { error: storageError } = await user.db.storage.from('chat-media').remove(chunk);
+    if (storageError) console.error(storageError.message || storageError);
+  }
+  const { error: delError } = await user.db.from('direct_messages').delete().or(pair);
+  if (delError) throw delError;
+  const { count, error: leftError } = await user.db
+    .from('direct_messages')
+    .select('id', { count: 'exact', head: true })
+    .or(pair);
+  if (leftError) throw leftError;
+  if (count) {
+    return sendTo(user.id, { type: 'notice', text: 'Não foi possível apagar a conversa no banco. Rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
+  }
+  sendTo(user.id, { type: 'thread_cleared', with: otherId });
+  sendTo(otherId, { type: 'thread_cleared', with: user.id });
+  await pushRoster(user);
+  const peer = [...users.values()].find((item) => item.id === otherId);
+  if (peer) await pushRoster(peer);
+}
+
+async function sendMessage(user, otherId, text, kind, mediaPath, replyTo) {
+  if (!UUID.test(otherId) || !isFriend(user, otherId) || await blockedPair(user.db, user.id, otherId)) {
     return sendTo(user.id, { type: 'notice', text: 'Só dá para conversar com um amigo aceito.' });
   }
-  const safeKind = ['image', 'audio', 'video'].includes(kind) ? kind : 'text';
-  const body = clean(text, MAX_TEXT);
-  if (safeKind === 'text') {
-    if (!body) return;
-  } else if (!validMediaPath(user.id, safeKind, mediaPath)) {
-    return sendTo(user.id, { type: 'notice', text: 'Não foi possível enviar este arquivo.' });
-  } else {
-    const fileName = mediaPath.split('/')[1];
-    const { data: files, error: listError } = await user.db.storage.from('chat-media').list(user.id, { search: fileName, limit: 5 });
-    if (listError) throw listError;
-    if (!(files || []).some((file) => file.name === fileName)) {
-      return sendTo(user.id, { type: 'notice', text: 'O arquivo não chegou ao armazenamento.' });
-    }
+  const ready = await outgoing(user, text, kind, mediaPath);
+  if (!ready) return;
+  const { safeKind, body } = ready;
+  const friend = user.social.friends.find((item) => item.id === otherId);
+  const quoted = await quoteRow(
+    user.db,
+    'direct_messages',
+    replyTo,
+    (row) => (row.sender === user.id && row.recipient === otherId) || (row.sender === otherId && row.recipient === user.id),
+  );
+  const quoteName = quoted && (quoted.sender === user.id ? user.name : (friend?.username || 'usuário'));
+  const insertRow = {
+    sender: user.id,
+    recipient: otherId,
+    body: body || null,
+    kind: safeKind,
+    media_path: safeKind === 'text' ? null : ready.mediaPath,
+  };
+  if (quoted) insertRow.reply_to = quoted.id;
+  let { data, error } = await user.db.from('direct_messages').insert(insertRow).select('id, created_at').single();
+  if (error && missingColumn(error) && insertRow.reply_to) {
+    delete insertRow.reply_to;
+    ({ data, error } = await user.db.from('direct_messages').insert(insertRow).select('id, created_at').single());
   }
-  let { data, error } = await user.db
-    .from('direct_messages')
-    .insert({
-      sender: user.id,
-      recipient: otherId,
-      body: body || null,
-      kind: safeKind,
-      media_path: safeKind === 'text' ? null : mediaPath,
-    })
-    .select('id, created_at')
-    .single();
   if (error && missingColumn(error)) {
     if (safeKind !== 'text') {
       return sendTo(user.id, { type: 'notice', text: 'Para enviar foto, áudio e vídeo, rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
@@ -622,7 +1161,6 @@ async function sendMessage(user, otherId, text, kind, mediaPath) {
       .single());
   }
   if (error) throw error;
-  const friend = user.social.friends.find((f) => f.id === otherId);
   await deliverMessage(user, otherId, {
     type: 'message',
     id: data.id,
@@ -632,7 +1170,8 @@ async function sendMessage(user, otherId, text, kind, mediaPath) {
     peerName: friend?.username || 'usuário',
     text: body,
     kind: safeKind,
-    mediaPath: safeKind === 'text' ? '' : mediaPath,
+    mediaPath: safeKind === 'text' ? '' : ready.mediaPath,
+    reply: quotePayload(quoted, quoteName),
     time: Date.parse(data.created_at),
   });
   await pushOffline(user, otherId, {
@@ -729,14 +1268,32 @@ wss.on('connection', (ws) => {
       } else if (data.type === 'friend_respond') {
         if (!limited(ws, 'friend_respond')) await respondFriend(user, data.userId, !!data.accept);
       } else if (data.type === 'open') {
-        if (!limited(ws, 'open')) await openThread(ws, user, data.userId, data.ticket);
+        if (!limited(ws, 'open')) {
+          if (data.groupId) await openGroup(ws, user, data.groupId, data.ticket);
+          else await openThread(ws, user, data.userId, data.ticket);
+        }
+      } else if (data.type === 'group_create') {
+        if (!limited(ws, 'group_create')) await createGroup(user, data.name, data.memberIds);
+      } else if (data.type === 'group_leave') {
+        if (!limited(ws, 'group_leave')) await leaveGroup(user, data.groupId);
+      } else if (data.type === 'block') {
+        if (!limited(ws, 'block')) await blockUser(user, data.userId);
+      } else if (data.type === 'unblock') {
+        if (!limited(ws, 'unblock')) await unblockUser(user, data.userId);
+      } else if (data.type === 'library') {
+        if (!limited(ws, 'library')) await listLibrary(ws, user, data);
+      } else if (data.type === 'thread_search') {
+        if (!limited(ws, 'thread_search')) await searchThread(ws, user, data);
       } else if (data.type === 'hide') {
         if (!limited(ws, 'hide')) await hideMessage(ws, user, data.messageId);
+      } else if (data.type === 'clear') {
+        if (!limited(ws, 'clear')) await clearThread(user, data.userId);
       } else if (data.type === 'message') {
         const now = Date.now();
         if (now - ws.lastMsg < 300) return;
         ws.lastMsg = now;
-        await sendMessage(user, data.to, data.text, data.kind, data.mediaPath);
+        if (data.groupId) await sendGroupMessage(user, data.groupId, data.text, data.kind, data.mediaPath, data.replyTo);
+        else await sendMessage(user, data.to, data.text, data.kind, data.mediaPath, data.replyTo);
       }
     } catch (error) {
       fail(ws, error);

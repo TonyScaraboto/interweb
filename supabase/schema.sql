@@ -267,3 +267,260 @@ revoke all on function public.friend_push_subscriptions(uuid) from public, anon;
 grant execute on function public.friend_push_subscriptions(uuid) to authenticated;
 revoke all on function public.drop_push_endpoint(text) from public, anon;
 grant execute on function public.drop_push_endpoint(text) to authenticated;
+
+-- Grupo de até 5 pessoas. Só entra amigo aceito, e quem sai deixa de ver as mensagens.
+create table if not exists public.chat_groups (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(btrim(name)) between 1 and 32),
+  created_by uuid not null references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.chat_group_members (
+  group_id uuid not null references public.chat_groups (id) on delete cascade,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  primary key (group_id, user_id)
+);
+
+create index if not exists chat_group_members_user on public.chat_group_members (user_id);
+
+create table if not exists public.chat_group_messages (
+  id uuid primary key default gen_random_uuid(),
+  group_id uuid not null references public.chat_groups (id) on delete cascade,
+  sender uuid not null references public.profiles (id) on delete cascade,
+  body text,
+  kind text not null default 'text',
+  media_path text,
+  created_at timestamptz not null default now(),
+  constraint chat_group_messages_body_check check (body is null or char_length(body) between 1 and 500),
+  constraint chat_group_messages_payload_check check (
+    (kind = 'text' and media_path is null and body is not null)
+    or (kind in ('image', 'audio', 'video') and media_path is not null)
+  )
+);
+
+create index if not exists chat_group_messages_recent on public.chat_group_messages (group_id, created_at desc);
+
+create or replace function public.is_chat_group_member(gid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.chat_group_members
+    where group_id = gid and user_id = auth.uid()
+  );
+$$;
+
+create or replace function public.limit_chat_group_size()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if (select count(*) from public.chat_group_members where group_id = new.group_id) >= 5 then
+    raise exception 'grupo cheio' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists chat_group_size on public.chat_group_members;
+create trigger chat_group_size
+  before insert on public.chat_group_members
+  for each row execute function public.limit_chat_group_size();
+
+create or replace function public.cleanup_chat_group()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not exists (select 1 from public.chat_group_members where group_id = old.group_id) then
+    delete from public.chat_groups where id = old.group_id;
+  end if;
+  return old;
+end;
+$$;
+
+drop trigger if exists chat_group_cleanup on public.chat_group_members;
+create trigger chat_group_cleanup
+  after delete on public.chat_group_members
+  for each row execute function public.cleanup_chat_group();
+
+revoke all on function public.is_chat_group_member(uuid) from public, anon;
+grant execute on function public.is_chat_group_member(uuid) to authenticated;
+revoke all on function public.limit_chat_group_size() from public, anon, authenticated;
+revoke all on function public.cleanup_chat_group() from public, anon, authenticated;
+
+alter table public.chat_groups enable row level security;
+alter table public.chat_group_members enable row level security;
+alter table public.chat_group_messages enable row level security;
+
+revoke all on table public.chat_groups from public, anon;
+revoke all on table public.chat_group_members from public, anon;
+revoke all on table public.chat_group_messages from public, anon;
+grant select, insert, delete on table public.chat_groups to authenticated;
+grant select, insert, delete on table public.chat_group_members to authenticated;
+grant select, insert, delete on table public.chat_group_messages to authenticated;
+
+drop policy if exists "groups read own" on public.chat_groups;
+create policy "groups read own" on public.chat_groups
+  for select to authenticated
+  using (created_by = auth.uid() or public.is_chat_group_member(id));
+
+drop policy if exists "groups insert own" on public.chat_groups;
+create policy "groups insert own" on public.chat_groups
+  for insert to authenticated
+  with check (created_by = auth.uid());
+
+drop policy if exists "groups delete creator" on public.chat_groups;
+create policy "groups delete creator" on public.chat_groups
+  for delete to authenticated
+  using (created_by = auth.uid());
+
+drop policy if exists "group members read" on public.chat_group_members;
+create policy "group members read" on public.chat_group_members
+  for select to authenticated
+  using (public.is_chat_group_member(group_id) or user_id = auth.uid());
+
+drop policy if exists "group members insert" on public.chat_group_members;
+create policy "group members insert" on public.chat_group_members
+  for insert to authenticated
+  with check (
+    exists (
+      select 1 from public.chat_groups g
+      where g.id = group_id and g.created_by = auth.uid()
+    )
+    and (
+      user_id = auth.uid()
+      or exists (
+        select 1 from public.friendships f
+        where f.status = 'accepted'
+          and (
+            (f.requester = auth.uid() and f.addressee = user_id)
+            or (f.addressee = auth.uid() and f.requester = user_id)
+          )
+      )
+    )
+  );
+
+drop policy if exists "group members leave" on public.chat_group_members;
+create policy "group members leave" on public.chat_group_members
+  for delete to authenticated
+  using (user_id = auth.uid());
+
+drop policy if exists "group messages read" on public.chat_group_messages;
+create policy "group messages read" on public.chat_group_messages
+  for select to authenticated
+  using (public.is_chat_group_member(group_id));
+
+drop policy if exists "group messages insert" on public.chat_group_messages;
+create policy "group messages insert" on public.chat_group_messages
+  for insert to authenticated
+  with check (
+    sender = auth.uid()
+    and public.is_chat_group_member(group_id)
+    and (
+      (kind = 'text' and media_path is null and body is not null)
+      or (
+        kind in ('image', 'audio', 'video')
+        and media_path like (auth.uid()::text || '/%')
+      )
+    )
+  );
+
+drop policy if exists "group messages delete" on public.chat_group_messages;
+create policy "group messages delete" on public.chat_group_messages
+  for delete to authenticated
+  using (public.is_chat_group_member(group_id));
+
+drop policy if exists "chat media delete participants" on storage.objects;
+create policy "chat media delete participants" on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'chat-media'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or exists (
+        select 1 from public.direct_messages m
+        where m.media_path = name
+          and (m.sender = auth.uid() or m.recipient = auth.uid())
+      )
+      or exists (
+        select 1 from public.chat_group_messages gm
+        where gm.media_path = name
+          and public.is_chat_group_member(gm.group_id)
+      )
+    )
+  );
+
+drop policy if exists "chat media read participants" on storage.objects;
+create policy "chat media read participants" on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'chat-media'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or exists (
+        select 1 from public.direct_messages m
+        where m.media_path = name
+          and (m.sender = auth.uid() or m.recipient = auth.uid())
+      )
+      or exists (
+        select 1 from public.chat_group_messages gm
+        where gm.media_path = name
+          and public.is_chat_group_member(gm.group_id)
+      )
+    )
+  );
+
+-- Bloqueio: a pessoa sai dos contatos e nenhum dos dois consegue mandar mensagem.
+create table if not exists public.blocks (
+  blocker uuid not null references public.profiles (id) on delete cascade,
+  blocked uuid not null references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker, blocked),
+  check (blocker <> blocked)
+);
+
+alter table public.blocks enable row level security;
+
+drop policy if exists "blocks read own" on public.blocks;
+create policy "blocks read own" on public.blocks
+  for select to authenticated using (blocker = auth.uid());
+
+drop policy if exists "blocks insert own" on public.blocks;
+create policy "blocks insert own" on public.blocks
+  for insert to authenticated with check (blocker = auth.uid());
+
+drop policy if exists "blocks delete own" on public.blocks;
+create policy "blocks delete own" on public.blocks
+  for delete to authenticated using (blocker = auth.uid());
+
+revoke all on table public.blocks from public, anon;
+grant select, insert, delete on table public.blocks to authenticated;
+
+create or replace function public.users_blocked(a uuid, b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.blocks
+    where (blocker = a and blocked = b) or (blocker = b and blocked = a)
+  );
+$$;
+
+revoke all on function public.users_blocked(uuid, uuid) from public, anon;
+grant execute on function public.users_blocked(uuid, uuid) to authenticated;
+
+alter table public.direct_messages add column if not exists reply_to uuid references public.direct_messages (id) on delete set null;
+alter table public.chat_group_messages add column if not exists reply_to uuid references public.chat_group_messages (id) on delete set null;
+
+notify pgrst, 'reload schema';
