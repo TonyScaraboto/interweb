@@ -468,7 +468,9 @@
     }
 
     .voice audio {
-      position: absolute;
+      position: fixed;
+      left: -100px;
+      top: 0;
       width: 1px;
       height: 1px;
       opacity: 0;
@@ -1671,6 +1673,7 @@
       paintedKey = '';
       outbox.length = 0;
       try { localStorage.removeItem('iw-threads'); } catch { /* a saída segue */ }
+      try { sessionStorage.removeItem('iw-open'); } catch { /* a saída segue */ }
     await sb.auth.signOut();
       if (ws) ws.close();
       chatEl.classList.remove('on', 'thread');
@@ -1814,6 +1817,7 @@
       closeMsgMenu();
       box.replaceChildren();
       paintedKey = '';
+      rememberOpen();
       renderPeople();
     }
 
@@ -1868,6 +1872,27 @@
           ? (currentKind === 'group' ? `Mensagem no grupo ${person.username}` : `Mensagem para ${person.username}`)
           : 'Escolha um amigo para conversar';
       if (loading && key && !threadCache.has(key)) showLoading();
+      rememberOpen();
+    }
+
+    function savedOpen() {
+      try {
+        const raw = JSON.parse(sessionStorage.getItem('iw-open') || 'null');
+        if (!raw || raw.user !== myId || !raw.id) return null;
+        return raw;
+      } catch { return null; }
+    }
+
+    function rememberOpen() {
+      try {
+        if (!myId || !currentId) sessionStorage.removeItem('iw-open');
+        else sessionStorage.setItem('iw-open', JSON.stringify({
+          user: myId,
+          id: currentId,
+          kind: currentKind,
+          name: $('peer').textContent,
+        }));
+      } catch { /* a conversa reabre na próxima atualização */ }
     }
 
     function closeThreadMenu() {
@@ -2718,13 +2743,17 @@
           audio.removeEventListener('timeupdate', done);
           fixing = false;
           if (audio.paused) {
-            try { audio.currentTime = 0; } catch (error) { /* posição volta ao início */ }
+            keepScroll(() => {
+              try { audio.currentTime = 0; } catch (error) { /* posição volta ao início */ }
+            });
           }
           paint();
         };
         audio.addEventListener('durationchange', done);
         audio.addEventListener('timeupdate', done);
-        try { audio.currentTime = 1e101; } catch (error) { fixing = false; }
+        keepScroll(() => {
+          try { audio.currentTime = 1e101; } catch (error) { fixing = false; }
+        });
       }
 
       function seek(clientX) {
@@ -2741,7 +2770,7 @@
       audio.addEventListener('durationchange', paint);
       audio.addEventListener('timeupdate', () => { if (!scrubbing) paint(); });
       audio.addEventListener('ended', () => {
-        audio.currentTime = 0;
+        keepScroll(() => { audio.currentTime = 0; });
         stopVoice(wrap);
         paint();
       });
@@ -3141,9 +3170,26 @@
       userScrolling = false;
     });
 
+    function keepScroll(run) {
+      const top = box.scrollTop;
+      const follow = nearBottom() && !handOnThread();
+      run();
+      const restore = () => {
+        if (handOnThread()) return;
+        if (follow) {
+          if (!nearBottom()) stickToBottom();
+          return;
+        }
+        if (box.scrollTop !== top) box.scrollTop = top;
+      };
+      restore();
+      requestAnimationFrame(restore);
+    }
+
     function showThread(messages, emptyText, forceBottom) {
       const key = threadKey(messages);
-      const follow = forceBottom || nearBottom() || !box.querySelector('.msg');
+      const follow = !handOnThread() && (forceBottom || nearBottom() || !box.querySelector('.msg'));
+      const top = box.scrollTop;
       if (key && key === paintedKey) {
         if (follow) stickToBottom();
         return;
@@ -3170,6 +3216,7 @@
       }
       box.replaceChildren(frag);
       if (follow) stickToBottom();
+      else box.scrollTop = top;
     }
 
     function jumpToBottom() {
@@ -3229,14 +3276,27 @@
         if (!node || node.querySelector('.media')) continue;
         const kind = (row && row.kind) || 'image';
         const media = mediaView(kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'img', item.mediaUrl, kind === 'image' ? 'Foto' : '');
+        const place = node.getBoundingClientRect();
+        const view = box.getBoundingClientRect();
+        const above = place.bottom < view.top + 4;
+        const before = place.height;
+        const followMedia = nearBottom() && !handOnThread();
+        const top = box.scrollTop;
+        const hold = () => {
+          if (followMedia && !handOnThread()) stickToBottom();
+          else {
+            const growth = node.getBoundingClientRect().height - before;
+            box.scrollTop = above && growth > 1 ? top + growth : top;
+          }
+        };
         const wait = node.querySelector('.media-wait');
         if (wait) wait.replaceWith(media);
         else node.insertBefore(media, node.children[1] || null);
-        if (row && row.from === myId) {
-          if (media.tagName === 'IMG') media.addEventListener('load', settleSent, { once: true });
-          else if (media.tagName === 'VIDEO') media.addEventListener('loadeddata', settleSent, { once: true });
-          settleSent();
-        }
+        if (media.tagName === 'IMG') {
+          if (media.complete) hold();
+          else media.addEventListener('load', hold, { once: true });
+        } else if (media.tagName === 'VIDEO') media.addEventListener('loadeddata', hold, { once: true });
+        else hold();
       }
       if (cached && viewing && (m.ticket == null || m.ticket === openTicket)) paintedKey = threadKey(cached.messages);
       rememberThreads();
@@ -3276,13 +3336,18 @@
     }
 
     function fitScreen() {
+      const follow = nearBottom() && !handOnThread();
+      const top = box.scrollTop;
       if (!narrow()) {
-        chatEl.style.height = '';
-        return;
+        if (chatEl.style.height) chatEl.style.height = '';
+      } else {
+        const view = window.visualViewport;
+        const height = Math.round(view ? view.height : window.innerHeight);
+        const next = `${height}px`;
+        if (chatEl.style.height !== next) chatEl.style.height = next;
       }
-      const view = window.visualViewport;
-      const height = view ? view.height : window.innerHeight;
-      chatEl.style.height = `${Math.round(height)}px`;
+      if (follow) stickToBottom();
+      else if (box.scrollTop !== top) box.scrollTop = top;
     }
 
     window.addEventListener('resize', fitScreen);
@@ -3319,17 +3384,23 @@
         myName = m.name;
           myId = m.id;
           restoreThreads();
+          const saved = currentId ? null : savedOpen();
+          if (saved) {
+            currentKind = saved.kind === 'group' ? 'group' : 'direct';
+            currentId = saved.id;
+          }
           subscribePush().then((result) => {
             if (result === 'missing' || !chatEl.classList.contains('settings')) return;
             settingsNote(result === 'saved' ? '' : pushNote(result));
           });
           if (currentId) {
             const cached = freshCache(storeKey(currentKind, currentId));
+            const person = { id: currentId, username: (saved && saved.name) || $('peer').textContent || '…' };
             if (cached && !threadReady) {
               showThread(cached, '', true);
               threadReady = true;
-              setThread({ id: currentId, username: $('peer').textContent }, false, currentKind);
-            }
+              setThread(person, false, currentKind);
+            } else if (!threadReady) setThread(person, true, currentKind);
             send(currentKind === 'group'
               ? { type: 'open', groupId: currentId, ticket: openTicket }
               : { type: 'open', userId: currentId, ticket: openTicket });
