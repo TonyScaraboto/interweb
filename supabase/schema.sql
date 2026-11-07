@@ -8,6 +8,7 @@ create table if not exists public.profiles (
 );
 
 alter table public.profiles add column if not exists connected boolean not null default true;
+alter table public.profiles add column if not exists public_key text;
 
 create unique index if not exists profiles_username_lower on public.profiles (lower(username));
 
@@ -29,7 +30,7 @@ create table if not exists public.direct_messages (
   kind text not null default 'text',
   media_path text,
   created_at timestamptz not null default now(),
-  constraint direct_messages_body_check check (body is null or char_length(body) between 1 and 500),
+  constraint direct_messages_body_check check (body is null or char_length(body) between 1 and 8000),
   constraint direct_messages_payload_check check (
     (kind = 'text' and media_path is null and body is not null)
     or (kind in ('image', 'audio', 'video') and media_path is not null)
@@ -45,7 +46,7 @@ alter table public.direct_messages add column if not exists media_path text;
 alter table public.direct_messages alter column body drop not null;
 alter table public.direct_messages drop constraint if exists direct_messages_body_check;
 alter table public.direct_messages drop constraint if exists direct_messages_payload_check;
-alter table public.direct_messages add constraint direct_messages_body_check check (body is null or char_length(body) between 1 and 500);
+alter table public.direct_messages add constraint direct_messages_body_check check (body is null or char_length(body) between 1 and 8000);
 alter table public.direct_messages add constraint direct_messages_payload_check check (
   (kind = 'text' and media_path is null and body is not null)
   or (kind in ('image', 'audio', 'video') and media_path is not null)
@@ -292,7 +293,7 @@ create table if not exists public.chat_group_messages (
   kind text not null default 'text',
   media_path text,
   created_at timestamptz not null default now(),
-  constraint chat_group_messages_body_check check (body is null or char_length(body) between 1 and 500),
+  constraint chat_group_messages_body_check check (body is null or char_length(body) between 1 and 8000),
   constraint chat_group_messages_payload_check check (
     (kind = 'text' and media_path is null and body is not null)
     or (kind in ('image', 'audio', 'video') and media_path is not null)
@@ -522,5 +523,8 @@ grant execute on function public.users_blocked(uuid, uuid) to authenticated;
 
 alter table public.direct_messages add column if not exists reply_to uuid references public.direct_messages (id) on delete set null;
 alter table public.chat_group_messages add column if not exists reply_to uuid references public.chat_group_messages (id) on delete set null;
+
+alter table public.chat_group_messages drop constraint if exists chat_group_messages_body_check;
+alter table public.chat_group_messages add constraint chat_group_messages_body_check check (body is null or char_length(body) between 1 and 8000);
 
 notify pgrst, 'reload schema';

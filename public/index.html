@@ -105,6 +105,19 @@
       margin: 0 0 20px;
     }
 
+    .downloads {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 18px;
+    }
+
+    #iosSteps {
+      margin: 0;
+      font-size: .85rem;
+      line-height: 1.4;
+    }
+
     label {
       display: block;
       font-size: .9rem;
@@ -272,6 +285,7 @@
       min-height: 0;
       overflow-y: auto;
       overflow-anchor: none;
+      overscroll-behavior: contain;
       padding: 16px;
       display: flex;
       flex-direction: column;
@@ -401,19 +415,28 @@
     }
 
     .msg:has(.voice) {
-      min-width: min(220px, 100%);
+      width: min(320px, 100%);
+      min-width: min(240px, 100%);
     }
 
     .voice {
       display: flex;
-      align-items: center;
-      gap: 8px;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
       width: 100%;
       min-width: 0;
       max-height: none;
       margin-top: 6px;
       background: transparent;
       object-fit: unset;
+    }
+
+    .voice-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
     }
 
     .voice-play {
@@ -439,7 +462,7 @@
     .voice-wave {
       position: relative;
       flex: 1;
-      min-width: 0;
+      min-width: 48px;
       height: 44px;
       display: flex;
       align-items: center;
@@ -477,6 +500,18 @@
       pointer-events: none;
     }
 
+    .voice-rate {
+      flex: none;
+      min-width: 44px;
+      min-height: 32px;
+      padding: 0 8px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--ink) 8%, transparent);
+      color: var(--accent);
+      font-size: .78rem;
+      font-weight: 700;
+    }
+
     #chat.concealed #messages,
     #chat.concealed #msgForm {
       filter: blur(16px);
@@ -506,6 +541,7 @@
       border-right: 1px solid var(--line);
       padding: 12px 0 84px;
       overflow-y: auto;
+      overscroll-behavior: contain;
     }
 
     #messages {
@@ -1264,6 +1300,7 @@
       color: var(--ink);
       text-align: left;
       font-weight: 400;
+      text-decoration: none;
     }
 
     .setting strong {
@@ -1311,6 +1348,12 @@
     }
 
     @media (max-width: 760px) {
+      html,
+      body {
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
+
       body {
         align-items: stretch;
         padding: 0;
@@ -1332,6 +1375,10 @@
 
       #chat.on,
       html.restoring #chat {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
         width: 100%;
         height: 100dvh;
         height: 100svh;
@@ -1470,6 +1517,15 @@
     <button type="submit" id="authBtn">Entrar</button>
     <p id="authMsg" role="alert"></p>
   </form>
+  <div class="downloads">
+    <button type="button" class="setting" id="getAndroid">
+      <span><strong>Android</strong><small>Instalar pelo Chrome, no menu do navegador.</small></span>
+    </button>
+    <button type="button" class="setting" id="getIos">
+      <span><strong>iPhone</strong><small>Toque para ver como instalar no Safari.</small></span>
+    </button>
+    <p id="iosSteps" hidden>No Safari, toque em Compartilhar, o quadrado com a seta para cima. Depois toque em Adicionar à Tela de Início e confirme em Adicionar. O iPhone não instala um arquivo baixado do site.</p>
+  </div>
 </main>
 
 <section id="chat" aria-label="Chat">
@@ -1505,6 +1561,14 @@
       <button type="button" class="setting" id="notify" aria-label="Ativar avisos de mensagem" aria-pressed="false">
         <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5-6.71V4a2 2 0 1 0-4 0v.29A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z"/></svg></span>
         <span><strong>Avisos</strong><small id="notifyText">Toque para permitir avisos de mensagem.</small></span>
+      </button>
+      <button type="button" class="setting" id="getAndroidApp">
+        <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
+        <span><strong>Android</strong><small id="androidAppText">Instalar pelo Chrome, no menu do navegador.</small></span>
+      </button>
+      <button type="button" class="setting" id="getIosApp">
+        <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
+        <span><strong>iPhone</strong><small id="iosAppText">Toque para ver como instalar.</small></span>
       </button>
       <button type="button" class="setting" id="installBtn">
         <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
@@ -1584,6 +1648,8 @@
     const storeKey = (kind, id) => (kind === 'group' ? `g:${id}` : id);
     let connecting = false;
     let friends = [], incoming = [], outgoing = [], online = [], results = [];
+    let pendingRoster = null;
+    let rosterWait = 0;
     let openTicket = 0, threadReady = false;
     const unread = new Set();
     const pendingLive = [];
@@ -1754,6 +1820,8 @@
       nodes.forEach((n) => el.appendChild(n));
     }
 
+    let peopleScroll = 0;
+
     function renderPeople() {
       const stamp = [
         currentId,
@@ -1770,7 +1838,7 @@
       if (stamp === peopleStamp) return;
       peopleStamp = stamp;
       const aside = document.querySelector('aside');
-      const scroll = aside ? aside.scrollTop : 0;
+      const scroll = aside && aside.getClientRects().length ? aside.scrollTop : peopleScroll;
       fill('results', results.map((p) => {
         if (p.relation === 'friend') return personRow(p);
         if (p.relation === 'outgoing') return personRow(p, 'Pendente', null);
@@ -1792,8 +1860,14 @@
         empty.textContent = 'Nenhum contato ainda. Busque um apelido para adicionar.';
         $('friends').appendChild(empty);
       }
-      if (aside) aside.scrollTop = scroll;
+      peopleScroll = scroll;
+      if (aside && aside.getClientRects().length) aside.scrollTop = peopleScroll;
     }
+
+    document.querySelector('aside').addEventListener('scroll', () => {
+      const aside = document.querySelector('aside');
+      if (aside.getClientRects().length) peopleScroll = aside.scrollTop;
+    }, { passive: true });
 
     function showPeople() {
       showSettings(false);
@@ -1825,13 +1899,14 @@
       closeMsgMenu();
       showSettings(false);
       stopRecording(true);
+      pinned = true;
       const ticket = ++openTicket;
       pendingLive.length = 0;
       const cached = freshCache(person.id);
       if (cached) {
+        setThread(person, false, 'direct');
         showThread(cached, '', true);
         threadReady = true;
-        setThread(person, false, 'direct');
         if (!narrow()) $('msgInput').focus();
     } else {
         threadReady = false;
@@ -1985,11 +2060,23 @@
       $('findInput').focus();
     }
 
-    function showLibrary(payload) {
+    async function showLibrary(payload) {
       if (payload.with !== currentId || $('library').hidden) return;
       const body = $('libraryBody');
       body.replaceChildren();
-      const items = (payload.items || []).filter((item) => item.mediaUrl);
+      const items = [];
+      for (const item of (payload.items || []).filter((entry) => entry.mediaUrl)) {
+        if (!isSeal(item.text)) {
+          items.push(item);
+          continue;
+        }
+        const opened = await readySeal(item.text, item.from);
+        if (!opened || !opened.k) continue;
+        try {
+          const mediaUrl = await decryptMedia(item.mediaUrl, opened.k, opened.mime || '');
+          items.push({ ...item, mediaUrl, text: '' });
+        } catch { /* a mídia protegida fica de fora da grade */ }
+      }
       if (!items.length) {
         const empty = document.createElement('p');
         empty.className = 'sys';
@@ -2123,14 +2210,15 @@
       showSettings(false);
       stopRecording(true);
       $('groupForm').hidden = true;
+      pinned = true;
       const ticket = ++openTicket;
       pendingLive.length = 0;
       const cached = freshCache(storeKey('group', group.id));
       const person = { id: group.id, username: group.name };
       if (cached) {
+        setThread(person, false, 'group');
         showThread(cached, '', true);
         threadReady = true;
-        setThread(person, false, 'group');
         if (!narrow()) $('msgInput').focus();
       } else {
         threadReady = false;
@@ -2262,6 +2350,12 @@
     });
 
     function previewText(m) {
+      if (m && typeof m.text === 'string' && m.text.startsWith('e2e1.')) {
+        if (m.kind === 'image') return 'Foto';
+        if (m.kind === 'audio') return 'Áudio';
+        if (m.kind === 'video') return 'Vídeo';
+        return 'Mensagem protegida';
+      }
       if (m.kind === 'image') return 'Foto';
       if (m.kind === 'audio') return 'Áudio';
       if (m.kind === 'video') return 'Vídeo';
@@ -2556,7 +2650,7 @@
 
     $('settingsBtn').onclick = () => showSettings(!chatEl.classList.contains('settings'));
     $('settingsBack').onclick = () => showSettings(false);
-    $('installBtn').onclick = async () => {
+    async function installApp() {
       if (installEvent) {
         installEvent.prompt();
         const choice = await installEvent.userChoice;
@@ -2566,12 +2660,34 @@
         return;
       }
       if (ios()) {
-        $('installText').textContent = 'Siga os passos abaixo no Safari.';
-        settingsNote('1. Toque em Compartilhar, o quadrado com a seta para cima, na barra do Safari. 2. Role a lista e toque em Adicionar à Tela de Início. 3. Toque em Adicionar. 4. Abra o interweb por esse ícone e ative os avisos.');
+        showIosInstall();
         return;
       }
-      settingsNote('Abra o menu do navegador e escolha Instalar aplicativo ou Adicionar à tela de início.');
+      const text = 'No Chrome do Android, abra o menu do navegador e escolha Instalar aplicativo ou Adicionar à tela de início.';
+      const androidText = $('androidAppText');
+      if (androidText) androidText.textContent = text;
+      settingsNote(text);
+    }
+    $('installBtn').onclick = () => installApp();
+    const androidLogin = $('getAndroid');
+    if (androidLogin) androidLogin.onclick = () => installApp();
+    const androidApp = $('getAndroidApp');
+    if (androidApp) androidApp.onclick = () => installApp();
+    const showIosInstall = () => {
+      const steps = 'No Safari, toque em Compartilhar, o quadrado com a seta para cima. Depois toque em Adicionar à Tela de Início e confirme em Adicionar. O iPhone não instala um arquivo baixado do site.';
+      const note = $('iosSteps');
+      if (note) {
+        note.hidden = false;
+        note.textContent = steps;
+      }
+      const appText = $('iosAppText');
+      if (appText) appText.textContent = steps;
+      settingsNote(steps);
     };
+    const iosLogin = $('getIos');
+    if (iosLogin) iosLogin.onclick = showIosInstall;
+    const iosApp = $('getIosApp');
+    if (iosApp) iosApp.onclick = showIosInstall;
 
     function setComposer(on) {
       $('msgInput').disabled = !on;
@@ -2597,8 +2713,26 @@
       el.appendChild(who);
       if (m.reply && m.reply.id) el.appendChild(quoteButton(m.reply));
       const kind = m.kind || 'text';
+      const sealed = isSeal(m.text);
       if (kind === 'image' || kind === 'video' || kind === 'audio') {
-        if (m.mediaUrl) el.appendChild(mediaView(kind === 'image' ? 'img' : kind === 'video' ? 'video' : 'audio', m.mediaUrl, kind === 'image' ? 'Foto' : ''));
+        if (sealed) {
+          el.dataset.seal = '1';
+          const wait = document.createElement('div');
+          wait.className = 'media-wait';
+          wait.textContent = kind === 'image' ? 'Foto' : kind === 'audio' ? 'Áudio' : 'Vídeo';
+          el.appendChild(wait);
+          readySeal(m.text, m.from).then((opened) => {
+            if (!opened || !opened.k) {
+              wait.textContent = 'Mídia protegida neste aparelho.';
+              return;
+            }
+            el.dataset.mediaKey = opened.k;
+            el.dataset.mediaMime = opened.mime || '';
+            el.dataset.seal = '';
+            const url = m.mediaUrl || el.dataset.pendingUrl || '';
+            if (url) mountMedia(el, url, kind);
+          });
+        } else if (m.mediaUrl) el.appendChild(mediaView(kind === 'image' ? 'img' : kind === 'video' ? 'video' : 'audio', m.mediaUrl, kind === 'image' ? 'Foto' : ''));
         else {
           const wait = document.createElement('div');
           wait.className = 'media-wait';
@@ -2606,14 +2740,15 @@
           el.appendChild(wait);
         }
       } else {
-      const text = document.createElement('div');
-        text.textContent = m.text || '';
+        const text = document.createElement('div');
+        if (sealed) {
+          text.textContent = '…';
+          readySeal(m.text, m.from).then((opened) => {
+            text.textContent = opened && opened.t ? opened.t : 'Mensagem protegida. Ela só abre no aparelho em que esta conta criou a chave.';
+            if (opened && opened.t) el.dataset.text = opened.t;
+          });
+        } else text.textContent = m.text || '';
         el.appendChild(text);
-      }
-      if (m.text && kind !== 'text') {
-        const caption = document.createElement('div');
-        caption.textContent = m.text;
-        el.appendChild(caption);
       }
       return el;
     }
@@ -2627,6 +2762,11 @@
       name.textContent = reply.from === myId ? 'Você' : (reply.name || 'Mensagem');
       const preview = document.createElement('span');
       preview.textContent = previewText(reply);
+      if (isSeal(reply.text)) {
+        readySeal(reply.text, reply.from).then((opened) => {
+          if (opened && opened.t) preview.textContent = opened.t;
+        });
+      }
       button.append(name, preview);
       button.addEventListener('pointerdown', (event) => event.stopPropagation());
       button.addEventListener('click', (event) => {
@@ -2674,6 +2814,172 @@
       rememberThreads();
     }
 
+    const voiceRates = [1, 1.5, 2];
+
+    function voiceRate() {
+      const saved = Number(localStorage.getItem('iw-voice-rate'));
+      return voiceRates.includes(saved) ? saved : 1;
+    }
+
+    function voiceRateLabel(rate) {
+      return `${String(rate).replace('.', ',')}×`;
+    }
+
+    let myPrivate = null;
+    let myPublicJwk = null;
+    const publicKeys = new Map();
+    const pairKeys = new Map();
+
+    function isSeal(text) {
+      return typeof text === 'string' && text.startsWith('e2e1.');
+    }
+
+    function bytesToB64(bytes) {
+      let text = '';
+      bytes.forEach((byte) => { text += String.fromCharCode(byte); });
+      return btoa(text);
+    }
+
+    function b64ToBytes(text) {
+      const raw = atob(text);
+      const bytes = new Uint8Array(raw.length);
+      for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+      return bytes;
+    }
+
+    function rememberPublicKey(id, value) {
+      if (!id || !value) return;
+      try {
+        const key = typeof value === 'string' ? JSON.parse(value) : value;
+        if (!key || key.d || key.kty !== 'EC' || key.crv !== 'P-256' || !key.x || !key.y) return;
+        publicKeys.set(id, { kty: 'EC', crv: 'P-256', x: key.x, y: key.y });
+      } catch { /* chave pública ignorada */ }
+    }
+
+    async function ensureIdentity() {
+      if (!myId || myPrivate) return;
+      const store = `iw-e2e:${myId}`;
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(store) || 'null'); } catch { saved = null; }
+      if (!saved || !saved.priv || !saved.pub || saved.priv.d == null) {
+        const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+        saved = {
+          pub: await crypto.subtle.exportKey('jwk', pair.publicKey),
+          priv: await crypto.subtle.exportKey('jwk', pair.privateKey),
+        };
+        localStorage.setItem(store, JSON.stringify(saved));
+      }
+      myPublicJwk = { kty: 'EC', crv: 'P-256', x: saved.pub.x, y: saved.pub.y };
+      myPrivate = await crypto.subtle.importKey('jwk', saved.priv, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+      publicKeys.set(myId, myPublicJwk);
+      send({ type: 'key', publicKey: myPublicJwk });
+    }
+
+    async function sharedAes(their) {
+      const mark = `${their.x}.${their.y}`;
+      if (pairKeys.has(mark)) return pairKeys.get(mark);
+      const pub = await crypto.subtle.importKey('jwk', their, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+      const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, myPrivate, 256);
+      const base = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+      const aes = await crypto.subtle.deriveKey(
+        { name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode('interweb'), info: new TextEncoder().encode('mensagem') },
+        base,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+      pairKeys.set(mark, aes);
+      return aes;
+    }
+
+    function sealAudience() {
+      if (!myPublicJwk) return null;
+      const people = [{ id: myId, publicKey: myPublicJwk }];
+      const add = (id, name) => {
+        const publicKey = publicKeys.get(id);
+        if (!publicKey) return name || 'Alguém';
+        if (!people.some((person) => person.id === id)) people.push({ id, publicKey });
+        return '';
+      };
+      if (currentKind === 'group') {
+        const group = groups.find((item) => item.id === currentId);
+        if (!group) return null;
+        const missing = (group.members || []).map((member) => (member.id === myId ? '' : add(member.id, member.username))).filter(Boolean);
+        if (missing.length) {
+          threadNote(`${missing.join(', ')} precisa abrir o interweb para a conversa protegida.`);
+          return null;
+        }
+      } else {
+        const friend = friends.find((item) => item.id === currentId);
+        const missing = add(currentId, friend ? friend.username : '');
+        if (missing) {
+          threadNote(`${missing} precisa abrir o interweb para a conversa protegida.`);
+          return null;
+        }
+      }
+      return people;
+    }
+
+    async function seal(payload, people) {
+      const raw = crypto.getRandomValues(new Uint8Array(32));
+      const contentKey = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt']);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, contentKey, new TextEncoder().encode(JSON.stringify(payload))));
+      const wraps = {};
+      for (const person of people) {
+        const aes = await sharedAes(person.publicKey);
+        const iv2 = crypto.getRandomValues(new Uint8Array(12));
+        const wrapped = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv2 }, aes, raw));
+        const packed = new Uint8Array(12 + wrapped.length);
+        packed.set(iv2, 0);
+        packed.set(wrapped, 12);
+        wraps[person.id] = bytesToB64(packed);
+      }
+      return `e2e1.${JSON.stringify({ iv: bytesToB64(iv), c: bytesToB64(cipher), w: wraps })}`;
+    }
+
+    async function readySeal(packed, senderId) {
+      try { await ensureIdentity(); } catch { return null; }
+      return openSeal(packed, senderId);
+    }
+
+    async function openSeal(packed, senderId) {
+      if (!isSeal(packed) || !myPrivate || !myId) return null;
+      let data;
+      try { data = JSON.parse(packed.slice(5)); } catch { return null; }
+      const wrap = data && data.w && data.w[myId];
+      const senderKey = senderId === myId ? myPublicJwk : publicKeys.get(senderId);
+      if (!wrap || !senderKey || !data.iv || !data.c) return null;
+      try {
+        const aes = await sharedAes(senderKey);
+        const packedKey = b64ToBytes(wrap);
+        const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: packedKey.slice(0, 12) }, aes, packedKey.slice(12));
+        const contentKey = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['decrypt']);
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(data.iv) }, contentKey, b64ToBytes(data.c));
+        return JSON.parse(new TextDecoder().decode(plain));
+      } catch {
+        return null;
+      }
+    }
+
+    async function encryptFile(file) {
+      const raw = crypto.getRandomValues(new Uint8Array(32));
+      const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt']);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, await file.arrayBuffer()));
+      const packed = new Uint8Array(12 + cipher.length);
+      packed.set(iv, 0);
+      packed.set(cipher, 12);
+      return { raw, blob: new Blob([packed], { type: file.type || 'application/octet-stream' }) };
+    }
+
+    async function decryptMedia(url, rawKey, mime) {
+      const packed = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      const key = await crypto.subtle.importKey('raw', b64ToBytes(rawKey), { name: 'AES-GCM' }, false, ['decrypt']);
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: packed.slice(0, 12) }, key, packed.slice(12));
+      return URL.createObjectURL(new Blob([plain], { type: mime || 'application/octet-stream' }));
+    }
+
     function voiceTime(seconds) {
       if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
       const whole = Math.floor(seconds);
@@ -2712,12 +3018,28 @@
         bar.style.height = `${height}px`;
         wave.appendChild(bar);
       });
+      const bar = document.createElement('div');
+      bar.className = 'voice-bar';
       const time = document.createElement('span');
       time.className = 'voice-time';
       time.textContent = '0:00';
+      const rate = document.createElement('button');
+      rate.type = 'button';
+      rate.className = 'voice-rate';
       const audio = document.createElement('audio');
       audio.preload = 'metadata';
       audio.src = url;
+      audio.preservesPitch = true;
+      audio.playbackRate = voiceRate();
+
+      function showRate() {
+        const current = voiceRate();
+        audio.playbackRate = current;
+        audio.preservesPitch = true;
+        rate.textContent = voiceRateLabel(current);
+        rate.setAttribute('aria-label', `Velocidade ${voiceRateLabel(current)}`);
+      }
+      showRate();
       let scrubbing = false;
       let fixing = false;
 
@@ -2778,11 +3100,26 @@
       play.addEventListener('click', () => {
         if (audio.paused) {
           document.querySelectorAll('.voice').forEach((player) => { if (player !== wrap) stopVoice(player); });
+          showRate();
           audio.play().then(() => {
             play.classList.add('on');
             play.setAttribute('aria-label', 'Pausar áudio');
           }).catch(() => stopVoice(wrap));
         } else stopVoice(wrap);
+      });
+      rate.addEventListener('pointerdown', (event) => event.stopPropagation());
+      rate.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const next = voiceRates[(voiceRates.indexOf(voiceRate()) + 1) % voiceRates.length];
+        localStorage.setItem('iw-voice-rate', String(next));
+        document.querySelectorAll('.voice audio').forEach((item) => {
+          item.playbackRate = next;
+          item.preservesPitch = true;
+        });
+        document.querySelectorAll('.voice-rate').forEach((item) => {
+          item.textContent = voiceRateLabel(next);
+          item.setAttribute('aria-label', `Velocidade ${voiceRateLabel(next)}`);
+        });
       });
       wave.addEventListener('pointerdown', (event) => {
         event.stopPropagation();
@@ -2795,7 +3132,8 @@
       wave.addEventListener('pointerup', endScrub);
       wave.addEventListener('pointercancel', endScrub);
       wrap.addEventListener('contextmenu', (event) => event.preventDefault());
-      wrap.append(play, wave, time, audio);
+      bar.append(play, wave, time, rate);
+      wrap.append(bar, audio);
       return wrap;
     }
 
@@ -3124,14 +3462,27 @@
     let dragged = false;
     let ownScroll = false;
     let pinToSend = false;
+    let pinned = true;
     let scrollHold = 0;
+    let lastTouchY = 0;
 
     function nearBottom() {
+      if (box.clientHeight < 1) return false;
       return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     }
 
-    function noteUserScroll() {
+    function noteUserScroll(event) {
       if (ownScroll) return;
+      if (event && event.type === 'wheel' && event.deltaY < 0) pinned = false;
+      if (event && event.type === 'touchmove') {
+        const y = event.touches && event.touches[0] ? event.touches[0].clientY : 0;
+        if (y > lastTouchY + 12) pinned = false;
+        lastTouchY = y;
+      }
+      if (event && event.type === 'scroll') {
+        if (nearBottom()) pinned = true;
+        return;
+      }
       pinToSend = false;
       userScrolling = true;
       clearTimeout(scrollHold);
@@ -3158,9 +3509,17 @@
     box.addEventListener('scroll', noteUserScroll, { passive: true });
     box.addEventListener('wheel', noteUserScroll, { passive: true });
     box.addEventListener('touchmove', noteUserScroll, { passive: true });
-    box.addEventListener('pointerdown', () => { fingerDown = true; dragged = false; });
+    box.addEventListener('pointerdown', (event) => {
+      fingerDown = true;
+      dragged = false;
+      lastTouchY = event.clientY;
+    });
     box.addEventListener('pointermove', (event) => {
-      if (fingerDown && (event.pointerType === 'touch' || event.buttons)) dragged = true;
+      if (fingerDown && (event.pointerType === 'touch' || event.buttons)) {
+        dragged = true;
+        if (event.clientY > lastTouchY + 12) pinned = false;
+        lastTouchY = event.clientY;
+      }
     });
     box.addEventListener('pointerup', () => { fingerDown = false; });
     box.addEventListener('pointercancel', () => { fingerDown = false; });
@@ -3172,7 +3531,7 @@
 
     function keepScroll(run) {
       const top = box.scrollTop;
-      const follow = nearBottom() && !handOnThread();
+      const follow = pinned || (nearBottom() && !handOnThread());
       run();
       const restore = () => {
         if (handOnThread()) return;
@@ -3187,8 +3546,9 @@
     }
 
     function showThread(messages, emptyText, forceBottom) {
+      if (forceBottom) pinned = true;
       const key = threadKey(messages);
-      const follow = !handOnThread() && (forceBottom || nearBottom() || !box.querySelector('.msg'));
+      const follow = pinned || (!handOnThread() && (nearBottom() || !box.querySelector('.msg')));
       const top = box.scrollTop;
       if (key && key === paintedKey) {
         if (follow) stickToBottom();
@@ -3219,10 +3579,14 @@
       else box.scrollTop = top;
     }
 
-    function jumpToBottom() {
+    function jumpToBottom(tries) {
+      if (box.clientHeight < 1) {
+        if ((tries || 0) < 4) requestAnimationFrame(() => jumpToBottom((tries || 0) + 1));
+        return;
+      }
       ownScroll = true;
       box.scrollTop = box.scrollHeight;
-      setTimeout(() => { ownScroll = false; }, 80);
+      setTimeout(() => { ownScroll = false; }, 400);
     }
 
     function stickToBottom() {
@@ -3235,6 +3599,8 @@
 
     function applyThread(m) {
       const subject = m.group || m.with;
+      if (m.group) (m.group.members || []).forEach((member) => rememberPublicKey(member.id, member.publicKey));
+      else if (subject) rememberPublicKey(subject.id, subject.publicKey);
       const kind = m.group ? 'group' : 'direct';
       if (!subject || subject.id !== currentId || kind !== currentKind) return;
       if (m.ticket != null && m.ticket !== openTicket) return;
@@ -3253,7 +3619,7 @@
       const wasReady = threadReady;
       threadReady = true;
       setThread({ id: subject.id, username: subject.username || subject.name }, false, kind);
-      showThread(history.concat(kept));
+      showThread(history.concat(kept), '', pinned);
       live.forEach((item) => {
         if (!history.some((saved) => saved.id === item.id || sameMessage(saved, item))) addMessage(item, item.from === myId);
       });
@@ -3261,6 +3627,51 @@
       rememberThreads();
       renderPeople();
       if (!wasReady && !narrow()) $('msgInput').focus();
+    }
+
+    function mountMedia(node, url, kind) {
+      if (!node || node.querySelector('.media') || !url) return;
+      const raw = node.dataset.mediaKey || '';
+      if (node.dataset.seal === '1' && !raw) {
+        node.dataset.pendingUrl = url;
+        return;
+      }
+      const place = node.getBoundingClientRect();
+      const view = box.getBoundingClientRect();
+      const above = place.bottom < view.top + 4;
+      const before = place.height;
+      const top = box.scrollTop;
+      const hold = () => {
+        if (pinned || (nearBottom() && !handOnThread())) {
+          stickToBottom();
+          return;
+        }
+        const growth = node.getBoundingClientRect().height - before;
+        if (above && growth > 1) box.scrollTop = top + growth;
+        else if (box.scrollTop !== top) box.scrollTop = top;
+      };
+      const finish = (media) => {
+        if (node.querySelector('.media')) return;
+        const wait = node.querySelector('.media-wait');
+        if (wait) wait.replaceWith(media);
+        else node.insertBefore(media, node.children[1] || null);
+        if (media.tagName === 'IMG') {
+          if (media.complete) hold();
+          else media.addEventListener('load', hold, { once: true });
+        } else if (media.tagName === 'VIDEO') media.addEventListener('loadeddata', hold, { once: true });
+        else hold();
+      };
+      const tag = kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'img';
+      if (!raw) {
+        finish(mediaView(tag, url, kind === 'image' ? 'Foto' : ''));
+        return;
+      }
+      decryptMedia(url, raw, node.dataset.mediaMime || '').then((src) => {
+        finish(mediaView(tag, src, kind === 'image' ? 'Foto' : ''));
+      }).catch(() => {
+        const wait = node.querySelector('.media-wait');
+        if (wait) wait.textContent = 'Não foi possível abrir esta mídia neste aparelho.';
+      });
     }
 
     function applyMedia(m) {
@@ -3275,36 +3686,15 @@
         const node = [...box.children].find((el) => el.dataset && el.dataset.id === item.id);
         if (!node || node.querySelector('.media')) continue;
         const kind = (row && row.kind) || 'image';
-        const media = mediaView(kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'img', item.mediaUrl, kind === 'image' ? 'Foto' : '');
-        const place = node.getBoundingClientRect();
-        const view = box.getBoundingClientRect();
-        const above = place.bottom < view.top + 4;
-        const before = place.height;
-        const followMedia = nearBottom() && !handOnThread();
-        const top = box.scrollTop;
-        const hold = () => {
-          if (followMedia && !handOnThread()) stickToBottom();
-          else {
-            const growth = node.getBoundingClientRect().height - before;
-            box.scrollTop = above && growth > 1 ? top + growth : top;
-          }
-        };
-        const wait = node.querySelector('.media-wait');
-        if (wait) wait.replaceWith(media);
-        else node.insertBefore(media, node.children[1] || null);
-        if (media.tagName === 'IMG') {
-          if (media.complete) hold();
-          else media.addEventListener('load', hold, { once: true });
-        } else if (media.tagName === 'VIDEO') media.addEventListener('loadeddata', hold, { once: true });
-        else hold();
+        mountMedia(node, item.mediaUrl, kind);
       }
       if (cached && viewing && (m.ticket == null || m.ticket === openTicket)) paintedKey = threadKey(cached.messages);
       rememberThreads();
     }
 
     function replacePending(m) {
-      const pending = [...box.querySelectorAll('.msg.pending')].find((node) => node.dataset.text === previewText(m));
-      if (!pending || m.from !== myId) return false;
+      const pending = m.from === myId ? box.querySelector('.msg.pending.me') : null;
+      if (!pending) return false;
       pending.classList.remove('pending');
       if (m.id) pending.dataset.id = m.id;
       pending.dataset.time = String(m.time || 0);
@@ -3312,18 +3702,20 @@
       if (time) time.textContent = fmt(m.time);
       const cached = threadCache.get(storeKey(currentKind, currentId));
       if (cached) {
-        const item = cached.messages.find((row) => row.pending && row.text === m.text && row.from === m.from);
+        const item = cached.messages.find((row) => row.pending && row.from === m.from);
         if (item) {
           item.id = m.id;
           item.time = m.time;
           item.pending = false;
+          item.text = m.text;
+          item.kind = m.kind || item.kind;
           item.mediaUrl = m.mediaUrl || '';
         }
         paintedKey = threadKey(cached.messages);
       }
       rememberThreads();
       return true;
-  }
+    }
 
   function startChat() {
     loginEl.style.display = 'none';
@@ -3335,19 +3727,95 @@
     connect();
     }
 
+    function applyRoster(m) {
+      if (!m.previews) {
+        (m.friends || []).forEach((friend) => rememberPublicKey(friend.id, friend.publicKey));
+        (m.groups || []).forEach((group) => (group.members || []).forEach((member) => rememberPublicKey(member.id, member.publicKey)));
+        pendingRoster = m;
+        clearTimeout(rosterWait);
+        rosterWait = setTimeout(() => {
+          if (!pendingRoster) return;
+          const waiting = pendingRoster;
+          pendingRoster = null;
+          applyRoster({ ...waiting, previews: true });
+        }, 2000);
+        return;
+      }
+      clearTimeout(rosterWait);
+      pendingRoster = null;
+      const previewReady = true;
+      const previous = new Map(friends.map((friend) => [friend.id, friend]));
+      friends = (m.friends || []).map((friend) => {
+        rememberPublicKey(friend.id, friend.publicKey);
+        const cached = threadCache.get(friend.id);
+        const last = cached && cached.messages.filter((item) => !item.pending).at(-1);
+        const prior = previous.get(friend.id);
+        const preview = friend.preview || (last ? previewText(last) : '') || (!previewReady && prior ? prior.preview : '') || '';
+        const previewAt = friend.previewAt || (last ? last.time : 0) || (!previewReady && prior ? prior.previewAt : 0) || 0;
+        return {
+          ...friend,
+          preview,
+          previewAt,
+          previewReady: previewReady || !!preview || !!(prior && prior.previewReady),
+        };
+      });
+      if (!previewReady) friends.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.username.localeCompare(b.username, 'pt-BR'));
+      const previousGroups = new Map(groups.map((group) => [group.id, group]));
+      groups = (m.groups || []).map((group) => {
+        (group.members || []).forEach((member) => rememberPublicKey(member.id, member.publicKey));
+        const prior = previousGroups.get(group.id);
+        const cached = threadCache.get(storeKey('group', group.id));
+        const last = cached && cached.messages.filter((item) => !item.pending).at(-1);
+        const preview = group.preview || (last ? previewText(last) : '') || (!previewReady && prior ? prior.preview : '') || '';
+        const previewAt = group.previewAt || (last ? last.time : 0) || (!previewReady && prior ? prior.previewAt : 0) || 0;
+        return {
+          ...group,
+          members: group.members || [],
+          preview,
+          previewAt,
+          previewReady: previewReady || !!preview || !!(prior && prior.previewReady),
+        };
+      });
+      groups.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.name.localeCompare(b.name, 'pt-BR'));
+      if (!$('groupForm').hidden) renderGroupPicks();
+      incoming = m.incoming || [];
+      outgoing = m.outgoing || [];
+      blocked = m.blocked || [];
+      online = m.online || [];
+      results = results.map((p) => ({
+        ...p,
+        relation: blocked.some((person) => person.id === p.id) ? 'blocked'
+          : friends.some((f) => f.id === p.id) ? 'friend'
+          : incoming.some((f) => f.id === p.id) ? 'incoming'
+          : outgoing.includes(p.id) ? 'outgoing'
+          : p.relation === 'unavailable' ? 'unavailable' : 'none',
+      }));
+      renderPeople();
+      if (currentKind !== 'group' && currentId && !friends.some((friend) => friend.id === currentId)) showPeople();
+      if (currentKind === 'group' && currentId && !groups.some((group) => group.id === currentId)) showPeople();
+      else if (currentKind === 'group' && currentId) {
+        const group = groups.find((item) => item.id === currentId);
+        $('peer').title = group ? group.members.map((member) => member.username).join(', ') : '';
+      }
+      if (pendingNotice) openFromNotice(pendingNotice);
+    }
+
     function fitScreen() {
-      const follow = nearBottom() && !handOnThread();
-      const top = box.scrollTop;
       if (!narrow()) {
         if (chatEl.style.height) chatEl.style.height = '';
-      } else {
-        const view = window.visualViewport;
-        const height = Math.round(view ? view.height : window.innerHeight);
-        const next = `${height}px`;
-        if (chatEl.style.height !== next) chatEl.style.height = next;
+        if (chatEl.style.top) chatEl.style.top = '';
+        return;
       }
+      const view = window.visualViewport;
+      const height = `${Math.round(view ? view.height : window.innerHeight)}px`;
+      const offset = `${Math.round(view ? view.offsetTop : 0)}px`;
+      if (chatEl.style.height === height && chatEl.style.top === offset) return;
+      const follow = box.clientHeight > 0 && nearBottom() && !handOnThread();
+      const keep = box.scrollTop;
+      chatEl.style.height = height;
+      chatEl.style.top = offset;
       if (follow) stickToBottom();
-      else if (box.scrollTop !== top) box.scrollTop = top;
+      else if (box.clientHeight > 0 && box.scrollTop !== keep) box.scrollTop = keep;
     }
 
     window.addEventListener('resize', fitScreen);
@@ -3384,6 +3852,7 @@
         myName = m.name;
           myId = m.id;
           restoreThreads();
+          ensureIdentity().catch(() => {});
           const saved = currentId ? null : savedOpen();
           if (saved) {
             currentKind = saved.kind === 'group' ? 'group' : 'direct';
@@ -3397,49 +3866,16 @@
             const cached = freshCache(storeKey(currentKind, currentId));
             const person = { id: currentId, username: (saved && saved.name) || $('peer').textContent || '…' };
             if (cached && !threadReady) {
+              setThread(person, false, currentKind);
               showThread(cached, '', true);
               threadReady = true;
-              setThread(person, false, currentKind);
             } else if (!threadReady) setThread(person, true, currentKind);
             send(currentKind === 'group'
               ? { type: 'open', groupId: currentId, ticket: openTicket }
               : { type: 'open', userId: currentId, ticket: openTicket });
           } else showThread([]);
         } else if (m.type === 'roster') {
-          const previewReady = !!m.previews;
-          friends = (m.friends || []).map((friend) => {
-            const cached = threadCache.get(friend.id);
-            const last = cached && cached.messages.filter((item) => !item.pending).at(-1);
-            return {
-              ...friend,
-              preview: friend.preview || (last ? previewText(last) : ''),
-              previewAt: friend.previewAt || (last ? last.time : 0) || 0,
-              previewReady,
-            };
-          });
-          groups = (m.groups || []).map((group) => ({ ...group, members: group.members || [], previewReady }));
-          groups.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.name.localeCompare(b.name, 'pt-BR'));
-          if (!$('groupForm').hidden) renderGroupPicks();
-          incoming = m.incoming || [];
-          outgoing = m.outgoing || [];
-          blocked = m.blocked || [];
-          online = m.online || [];
-          results = results.map((p) => ({
-            ...p,
-            relation: blocked.some((person) => person.id === p.id) ? 'blocked'
-              : friends.some((f) => f.id === p.id) ? 'friend'
-              : incoming.some((f) => f.id === p.id) ? 'incoming'
-              : outgoing.includes(p.id) ? 'outgoing'
-              : p.relation === 'unavailable' ? 'unavailable' : 'none',
-          }));
-          renderPeople();
-          if (currentKind !== 'group' && currentId && !friends.some((friend) => friend.id === currentId)) showPeople();
-          if (currentKind === 'group' && currentId && !groups.some((group) => group.id === currentId)) showPeople();
-          else if (currentKind === 'group' && currentId) {
-            const group = groups.find((item) => item.id === currentId);
-            $('peer').title = group ? group.members.map((member) => member.username).join(', ') : '';
-          }
-          if (pendingNotice) openFromNotice(pendingNotice);
+          applyRoster(m);
         } else if (m.type === 'search') {
           results = m.results || [];
           hint(results.length ? '' : 'Nenhum apelido encontrado.');
@@ -3535,18 +3971,25 @@
       send({ type: 'search', query });
     });
 
-  $('msgForm').addEventListener('submit', (e) => {
+  $('msgForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = $('msgInput');
     const text = input.value.trim();
       if (!text || !currentId || !threadReady) return;
+      try { await ensureIdentity(); }
+      catch { threadNote('Não foi possível preparar a proteção deste aparelho.'); return; }
+      const people = sealAudience();
+      if (!people) return;
+      let packed = '';
+      try { packed = await seal({ t: text }, people); }
+      catch { threadNote('Não foi possível proteger a mensagem.'); return; }
     input.value = '';
       const reply = replying;
       clearReply();
       addMessage({ from: myId, name: myName, text, kind: 'text', time: Date.now(), pending: true, reply }, true);
       outbox.push(currentKind === 'group'
-        ? { type: 'message', groupId: currentId, text, kind: 'text', replyTo: reply ? reply.id : '' }
-        : { type: 'message', to: currentId, text, kind: 'text', replyTo: reply ? reply.id : '' });
+        ? { type: 'message', groupId: currentId, text: packed, kind: 'text', replyTo: reply ? reply.id : '' }
+        : { type: 'message', to: currentId, text: packed, kind: 'text', replyTo: reply ? reply.id : '' });
       pumpOutbox();
     });
 
@@ -3647,10 +4090,23 @@
       }
       const path = `${myId}/${crypto.randomUUID()}.${ext}`;
       const replyTo = replying ? replying.id : '';
+      try { await ensureIdentity(); }
+      catch { threadNote('Não foi possível preparar a proteção deste aparelho.'); return; }
+      const people = sealAudience();
+      if (!people) return;
+      let locked;
+      let packed = '';
+      try {
+        locked = await encryptFile(file);
+        packed = await seal({ k: bytesToB64(locked.raw), mime: picked.contentType }, people);
+      } catch {
+        threadNote('Não foi possível proteger o arquivo.');
+        return;
+      }
       if (replyTo) clearReply();
       setComposer(false);
       $('msgInput').placeholder = 'Enviando…';
-      const { error } = await sb.storage.from('chat-media').upload(path, file, { contentType: picked.contentType, upsert: false });
+      const { error } = await sb.storage.from('chat-media').upload(path, locked.blob, { contentType: picked.contentType, upsert: false });
       const stillHere = currentId === target && currentKind === targetKind && threadReady;
       if (stillHere) {
         setComposer(true);
@@ -3663,8 +4119,8 @@
         return;
       }
       send(targetKind === 'group'
-        ? { type: 'message', groupId: target, kind, mediaPath: path, text: '', replyTo }
-        : { type: 'message', to: target, kind, mediaPath: path, text: '', replyTo });
+        ? { type: 'message', groupId: target, kind, mediaPath: path, text: packed, replyTo }
+        : { type: 'message', to: target, kind, mediaPath: path, text: packed, replyTo });
     }
 
     $('attach').onclick = () => { if (!$('attach').disabled) $('fileInput').click(); };

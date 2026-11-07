@@ -15,12 +15,13 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
 
 const PORT = process.env.PORT || 3000;
 const MAX_TEXT = 500;
+const MAX_SEAL = 8000;
 const AUTH_TIMEOUT_MS = 10000;
-const MAX_PAYLOAD = 8 * 1024;
+const MAX_PAYLOAD = 32 * 1024;
 const MAX_CONNECTIONS = 200;
 const MAX_SOCKETS_PER_USER = 4;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const PACE_MS = { search: 400, friend_request: 500, friend_respond: 500, open: 300, hide: 300, group_create: 1000, group_leave: 500, library: 500, thread_search: 400, block: 500, unblock: 500, clear: 1000 };
+const PACE_MS = { search: 400, friend_request: 500, friend_respond: 500, open: 300, hide: 300, group_create: 1000, group_leave: 500, library: 500, thread_search: 400, block: 500, unblock: 500, clear: 1000, key: 1000 };
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -120,7 +121,56 @@ function previewBody(kind, body) {
   if (kind === 'image') return 'Foto';
   if (kind === 'audio') return 'Áudio';
   if (kind === 'video') return 'Vídeo';
+  if (typeof body === 'string' && body.startsWith('e2e1.')) return 'Mensagem protegida';
   return body;
+}
+
+function takeBody(text) {
+  if (typeof text !== 'string') return '';
+  if (!text.startsWith('e2e1.')) return clean(text, MAX_TEXT);
+  if (text.length < 12 || text.length > MAX_SEAL) return '';
+  try {
+    const data = JSON.parse(text.slice(5));
+    if (!data || typeof data.iv !== 'string' || typeof data.c !== 'string' || !data.w || typeof data.w !== 'object') return '';
+    return text;
+  } catch {
+    return '';
+  }
+}
+
+async function loadPeople(db, ids) {
+  const names = new Map();
+  const keys = new Map();
+  if (!ids.length) return { names, keys };
+  let { data, error } = await db.from('profiles').select('id, username, public_key').in('id', ids);
+  if (error && missingColumn(error)) {
+    ({ data, error } = await db.from('profiles').select('id, username').in('id', ids));
+  }
+  if (error) throw error;
+  for (const person of data || []) {
+    names.set(person.id, person.username);
+    if (person.public_key) keys.set(person.id, person.public_key);
+  }
+  return { names, keys };
+}
+
+async function savePublicKey(ws, user, key) {
+  if (!key || typeof key !== 'object' || key.d) return;
+  if (key.kty !== 'EC' || key.crv !== 'P-256' || typeof key.x !== 'string' || typeof key.y !== 'string') return;
+  if (key.x.length > 80 || key.y.length > 80) return;
+  const stored = JSON.stringify({ kty: 'EC', crv: 'P-256', x: key.x, y: key.y });
+  const { error } = await user.db.from('profiles').update({ public_key: stored }).eq('id', user.id);
+  if (error) {
+    if (missingColumn(error)) {
+      if (!ws.warnedKey) {
+        ws.warnedKey = true;
+        send(ws, { type: 'notice', text: 'Para proteger as mensagens, rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
+      }
+      return;
+    }
+    throw error;
+  }
+  await refreshFriends(user);
 }
 
 async function savePushSubscription(user, data) {
@@ -239,18 +289,13 @@ async function rosterCore(db, id) {
     .or(`requester.eq.${id},addressee.eq.${id}`);
   if (error) throw error;
   const otherIds = [...new Set((links || []).map((l) => (l.requester === id ? l.addressee : l.requester)))];
-  const names = new Map();
-  if (otherIds.length) {
-    const { data: people, error: pErr } = await db.from('profiles').select('id, username').in('id', otherIds);
-    if (pErr) throw pErr;
-    for (const p of people || []) names.set(p.id, p.username);
-  }
+  const { names, keys } = await loadPeople(db, otherIds);
   const friends = [];
   const incoming = [];
   const outgoing = [];
   for (const link of links || []) {
     const other = link.requester === id ? link.addressee : link.requester;
-    const item = { id: other, username: names.get(other) || 'usuário', preview: '', previewAt: 0 };
+    const item = { id: other, username: names.get(other) || 'usuário', preview: '', previewAt: 0, publicKey: keys.get(other) || '' };
     if (link.status === 'accepted') friends.push(item);
     else if (link.addressee === id) incoming.push(item);
     else outgoing.push(item);
@@ -296,6 +341,7 @@ function mediaLabel(row) {
   if (row.kind === 'image') return 'Foto';
   if (row.kind === 'audio') return 'Áudio';
   if (row.kind === 'video') return 'Vídeo';
+  if (typeof row.body === 'string' && row.body.startsWith('e2e1.')) return 'Mensagem protegida';
   return row.body || '';
 }
 
@@ -585,15 +631,25 @@ async function loadGroups(db, id) {
     groups.push({ id: group.id, name: group.name, members: [], preview: '', previewAt: 0 });
   }
   if (!groups.length) return [];
-  const { data: people, error: peopleError } = await db
+  let peopleQuery = await db
     .from('chat_group_members')
-    .select('group_id, user_id, profiles(username)')
+    .select('group_id, user_id, profiles(username, public_key)')
     .in('group_id', groups.map((group) => group.id));
-  if (peopleError) throw peopleError;
-  for (const row of people || []) {
+  if (peopleQuery.error && missingColumn(peopleQuery.error)) {
+    peopleQuery = await db
+      .from('chat_group_members')
+      .select('group_id, user_id, profiles(username)')
+      .in('group_id', groups.map((group) => group.id));
+  }
+  if (peopleQuery.error) throw peopleQuery.error;
+  for (const row of peopleQuery.data || []) {
     const group = groups.find((item) => item.id === row.group_id);
     if (!group) continue;
-    group.members.push({ id: row.user_id, username: row.profiles?.username || 'usuário' });
+    group.members.push({
+      id: row.user_id,
+      username: row.profiles?.username || 'usuário',
+      publicKey: row.profiles?.public_key || '',
+    });
   }
   for (const group of groups) group.members.sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
   return groups;
@@ -726,7 +782,7 @@ async function openGroup(ws, user, groupId, ticket) {
 
 async function outgoing(user, text, kind, mediaPath) {
   const safeKind = ['image', 'audio', 'video'].includes(kind) ? kind : 'text';
-  const body = clean(text, MAX_TEXT);
+  const body = takeBody(text);
   if (safeKind === 'text') {
     if (!body) return null;
     return { safeKind, body, mediaPath: '' };
@@ -817,6 +873,9 @@ async function sendGroupMessage(user, groupId, text, kind, mediaPath, replyTo) {
   if (error && missingColumn(error) && insertRow.reply_to) {
     delete insertRow.reply_to;
     ({ data, error } = await user.db.from('chat_group_messages').insert(insertRow).select('id, created_at').single());
+  }
+  if (error && error.code === '23514') {
+    return sendTo(user.id, { type: 'notice', text: 'A mensagem protegida não coube no banco. Rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
   }
   if (error) throw error;
   const message = {
@@ -1160,6 +1219,9 @@ async function sendMessage(user, otherId, text, kind, mediaPath, replyTo) {
       .select('id, created_at')
       .single());
   }
+  if (error && error.code === '23514') {
+    return sendTo(user.id, { type: 'notice', text: 'A mensagem protegida não coube no banco. Rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
+  }
   if (error) throw error;
   await deliverMessage(user, otherId, {
     type: 'message',
@@ -1248,7 +1310,9 @@ wss.on('connection', (ws) => {
     if (!user) return;
 
     try {
-      if (data.type === 'ping') {
+      if (data.type === 'key') {
+        if (!limited(ws, 'key')) await savePublicKey(ws, user, data.publicKey);
+      } else if (data.type === 'ping') {
         send(ws, { type: 'pong' });
       } else if (data.type === 'push_save') {
         const saved = await savePushSubscription(user, data);
