@@ -2970,7 +2970,7 @@
       const packed = new Uint8Array(12 + cipher.length);
       packed.set(iv, 0);
       packed.set(cipher, 12);
-      return { raw, blob: new Blob([packed], { type: file.type || 'application/octet-stream' }) };
+      return { raw, bytes: packed };
     }
 
     async function decryptMedia(url, rawKey, mime) {
@@ -4060,6 +4060,15 @@
       return null;
     }
 
+    function storageNote(error) {
+      const message = String(error && error.message || '');
+      if (/mime type/i.test(message)) return 'O armazenamento recusou o tipo desta foto. Tente JPG ou PNG.';
+      if (/bucket not found/i.test(message)) return 'Não foi possível enviar o arquivo. Confira se o armazenamento foi criado no Supabase.';
+      if (/maximum allowed size|entity too large|payload too large/i.test(message)) return 'Esse arquivo é grande demais para o armazenamento.';
+      if (/row-level security|jwt|unauthorized/i.test(message)) return 'A sessão expirou. Entre de novo e tente enviar a foto.';
+      return 'Não foi possível enviar o arquivo.';
+    }
+
     function threadNote(text) {
       hint(text);
       if (!currentId) return;
@@ -4106,7 +4115,12 @@
       if (replyTo) clearReply();
       setComposer(false);
       $('msgInput').placeholder = 'Enviando…';
-      const { error } = await sb.storage.from('chat-media').upload(path, locked.blob, { contentType: picked.contentType, upsert: false });
+      let error = null;
+      try {
+        ({ error } = await sb.storage.from('chat-media').upload(path, locked.bytes, { contentType: picked.contentType, upsert: false }));
+      } catch (failure) {
+        error = failure;
+      }
       const stillHere = currentId === target && currentKind === targetKind && threadReady;
       if (stillHere) {
         setComposer(true);
@@ -4115,7 +4129,7 @@
           : `Mensagem para ${$('peer').textContent}`;
       }
       if (error) {
-        if (stillHere) threadNote('Não foi possível enviar o arquivo. Confira se o armazenamento foi criado no Supabase.');
+        if (stillHere) threadNote(storageNote(error));
         return;
       }
       send(targetKind === 'group'

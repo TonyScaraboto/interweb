@@ -169,7 +169,7 @@ values (
   'chat-media',
   false,
   26214400,
-  array['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime','audio/webm','audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/x-wav','audio/aac']
+  array['image/jpeg','image/jpg','image/pjpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime','audio/webm','audio/mpeg','audio/mp3','audio/mp4','audio/ogg','audio/wav','audio/x-wav','audio/aac']
 )
 on conflict (id) do update set
   public = false,
