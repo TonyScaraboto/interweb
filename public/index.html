@@ -4098,7 +4098,8 @@
         return;
       }
       const path = `${myId}/${crypto.randomUUID()}.${ext}`;
-      const replyTo = replying ? replying.id : '';
+      const reply = replying ? { ...replying } : null;
+      const replyTo = reply ? reply.id : '';
       try { await ensureIdentity(); }
       catch { threadNote('Não foi possível preparar a proteção deste aparelho.'); return; }
       const people = sealAudience();
@@ -4113,6 +4114,8 @@
         return;
       }
       if (replyTo) clearReply();
+      const localUrl = URL.createObjectURL(file);
+      addMessage({ from: myId, name: myName, text: '', kind, mediaUrl: localUrl, time: Date.now(), pending: true, reply }, true);
       setComposer(false);
       $('msgInput').placeholder = 'Enviando…';
       let error = null;
@@ -4129,6 +4132,13 @@
           : `Mensagem para ${$('peer').textContent}`;
       }
       if (error) {
+        const pending = stillHere ? box.querySelector('.msg.pending.me') : null;
+        if (pending) pending.remove();
+        const cached = threadCache.get(storeKey(targetKind, target));
+        if (cached) cached.messages = cached.messages.filter((row) => !row.pending);
+        if (stillHere) paintedKey = cached ? threadKey(cached.messages) : '';
+        rememberThreads();
+        URL.revokeObjectURL(localUrl);
         if (stillHere) threadNote(storageNote(error));
         return;
       }

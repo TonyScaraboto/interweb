@@ -377,6 +377,18 @@ async function signMedia(db, mediaPath) {
   return data.signedUrl;
 }
 
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function mediaArrived(db, mediaPath) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (await signMedia(db, mediaPath)) return true;
+    await wait(200 * (attempt + 1));
+  }
+  return false;
+}
+
 async function deliverMessage(user, otherId, message) {
   const peer = [...users.values()].find((u) => u.id === otherId);
   const mine = { ...message, mediaUrl: '' };
@@ -791,10 +803,7 @@ async function outgoing(user, text, kind, mediaPath) {
     sendTo(user.id, { type: 'notice', text: 'Não foi possível enviar este arquivo.' });
     return null;
   }
-  const fileName = mediaPath.split('/')[1];
-  const { data: files, error: listError } = await user.db.storage.from('chat-media').list(user.id, { search: fileName, limit: 5 });
-  if (listError) throw listError;
-  if (!(files || []).some((file) => file.name === fileName)) {
+  if (!(await mediaArrived(user.db, mediaPath))) {
     sendTo(user.id, { type: 'notice', text: 'O arquivo não chegou ao armazenamento.' });
     return null;
   }
