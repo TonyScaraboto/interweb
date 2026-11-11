@@ -14,6 +14,8 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
 }
 
 const PORT = process.env.PORT || 3000;
+const RECENT_LIMIT = 20;
+const OLDER_LIMIT = 40;
 const MAX_TEXT = 500;
 const MAX_SEAL = 8000;
 const AUTH_TIMEOUT_MS = 10000;
@@ -21,7 +23,11 @@ const MAX_PAYLOAD = 32 * 1024;
 const MAX_CONNECTIONS = 200;
 const MAX_SOCKETS_PER_USER = 4;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const PACE_MS = { search: 400, friend_request: 500, friend_respond: 500, open: 300, hide: 300, group_create: 1000, group_leave: 500, library: 500, thread_search: 400, block: 500, unblock: 500, clear: 1000, key: 1000 };
+const PACE_MS = { search: 400, friend_request: 500, friend_respond: 500, open: 300, hide: 300, group_create: 1000, group_leave: 500, library: 500, thread_search: 400, block: 500, unblock: 500, clear: 1000, key: 1000, retention: 1000 };
+const RETENTION_CHOICES = [7, 14, 30, 90, 180, 365];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const validRetention = (value) => (RETENTION_CHOICES.includes(Number(value)) ? Number(value) : null);
+const tighterRetention = (a, b) => (!a ? (b || null) : (!b ? a : Math.min(a, b)));
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -241,29 +247,48 @@ function missingColumn(error) {
 async function recentMessages(db, id) {
   const full = await db
     .from('direct_messages')
-    .select('id, sender, recipient, body, kind, created_at')
+    .select('id, sender, recipient, kind, created_at')
     .or(`sender.eq.${id},recipient.eq.${id}`)
     .order('created_at', { ascending: false })
-    .limit(200);
+    .limit(120);
   if (!full.error) return full.data || [];
   if (!missingColumn(full.error)) throw full.error;
   const plain = await db
     .from('direct_messages')
-    .select('id, sender, recipient, body, created_at')
+    .select('id, sender, recipient, created_at')
     .or(`sender.eq.${id},recipient.eq.${id}`)
     .order('created_at', { ascending: false })
-    .limit(200);
+    .limit(120);
   if (plain.error) throw plain.error;
-  return plain.data || [];
+  return (plain.data || []).map((row) => ({ ...row, kind: 'text' }));
+}
+
+async function textBodies(db, table, rows) {
+  const ids = rows.filter((row) => !row.kind || row.kind === 'text').map((row) => row.id);
+  const bodies = new Map();
+  if (!ids.length) return bodies;
+  const { data, error } = await db.from(table).select('id, body').in('id', ids);
+  if (error) {
+    if (missingColumn(error) || isMissing(error)) return bodies;
+    throw error;
+  }
+  for (const row of data || []) bodies.set(row.id, row.body || '');
+  return bodies;
 }
 
 async function ensureProfile(db, user) {
-  const { data: row, error } = await db.from('profiles').select('username').eq('id', user.id).maybeSingle();
+  let rowQuery = await db.from('profiles').select('username, retention_days').eq('id', user.id).maybeSingle();
+  if (rowQuery.error && missingColumn(rowQuery.error)) {
+    rowQuery = await db.from('profiles').select('username').eq('id', user.id).maybeSingle();
+  }
+  const { data: row, error } = rowQuery;
   if (error) throw error;
   if (row) {
     user.name = row.username;
+    user.retentionDays = validRetention(row.retention_days);
     return;
   }
+  user.retentionDays = null;
   const base = user.name.slice(0, 20) || 'usuario';
   for (let n = 0; n < 30; n++) {
     const username = n === 0 ? base : `${base.slice(0, 17)}${n + 1}`;
@@ -311,12 +336,21 @@ async function attachPreviews(db, id, friends) {
     hiddenIds(db, id),
     recentMessages(db, id),
   ]);
+  const hits = [];
   for (const friend of friends) {
     const hit = recent.find((m) => {
       const other = m.sender === id ? m.recipient : m.sender;
       return other === friend.id && !hidden.has(m.id);
     });
-    friend.preview = hit ? mediaLabel(hit) : '';
+    if (hit) hits.push(hit);
+  }
+  const bodies = await textBodies(db, 'direct_messages', hits);
+  for (const friend of friends) {
+    const hit = hits.find((m) => {
+      const other = m.sender === id ? m.recipient : m.sender;
+      return other === friend.id;
+    });
+    friend.preview = hit ? mediaLabel({ ...hit, body: bodies.get(hit.id) || '' }) : '';
     friend.previewAt = hit ? Date.parse(hit.created_at) : 0;
   }
   friends.sort((a, b) => (b.previewAt - a.previewAt) || a.username.localeCompare(b.username, 'pt-BR'));
@@ -671,7 +705,7 @@ async function attachGroupPreviews(db, groups) {
   if (!groups.length) return;
   const { data, error } = await db
     .from('chat_group_messages')
-    .select('group_id, body, kind, created_at')
+    .select('id, group_id, kind, created_at')
     .in('group_id', groups.map((group) => group.id))
     .order('created_at', { ascending: false })
     .limit(80);
@@ -679,9 +713,15 @@ async function attachGroupPreviews(db, groups) {
     if (isMissing(error)) return;
     throw error;
   }
+  const hits = [];
   for (const group of groups) {
     const hit = (data || []).find((row) => row.group_id === group.id);
-    group.preview = hit ? mediaLabel(hit) : '';
+    if (hit) hits.push(hit);
+  }
+  const bodies = await textBodies(db, 'chat_group_messages', hits);
+  for (const group of groups) {
+    const hit = hits.find((row) => row.group_id === group.id);
+    group.preview = hit ? mediaLabel({ ...hit, body: bodies.get(hit.id) || '' }) : '';
     group.previewAt = hit ? Date.parse(hit.created_at) : 0;
   }
 }
@@ -744,52 +784,66 @@ async function leaveGroup(user, groupId) {
   }
 }
 
-async function openGroup(ws, user, groupId, ticket) {
-  const group = knownGroup(user, groupId);
-  if (!UUID.test(groupId) || !group) {
-    send(ws, { type: 'notice', text: 'Você não participa deste grupo.' });
-    return;
-  }
-  let { data, error } = await user.db
-    .from('chat_group_messages')
-    .select('id, sender, body, kind, media_path, created_at, reply_to')
-    .eq('group_id', groupId)
-    .order('created_at', { ascending: false })
-    .limit(50);
-  if (error && missingColumn(error)) {
-    ({ data, error } = await user.db
-      .from('chat_group_messages')
-      .select('id, sender, body, kind, media_path, created_at')
-      .eq('group_id', groupId)
-      .order('created_at', { ascending: false })
-      .limit(50));
-  }
+async function messagePage(db, table, scope, before) {
+  const cap = Number.isFinite(before) ? OLDER_LIMIT : RECENT_LIMIT;
+  const run = (withReply) => {
+    let query = db.from(table).select(withReply
+      ? 'id, sender, body, kind, media_path, created_at, reply_to'
+      : 'id, sender, body, kind, media_path, created_at');
+    query = scope(query);
+    if (Number.isFinite(before)) query = query.lt('created_at', new Date(before).toISOString());
+    return query.order('created_at', { ascending: false }).limit(cap + 1);
+  };
+  let { data, error } = await run(true);
+  if (error && missingColumn(error)) ({ data, error } = await run(false));
   if (error) throw error;
-  const names = new Map(group.members.map((member) => [member.id, member.username]));
-  const rows = (data || []).slice().reverse();
-  const quotes = await replyMap(user.db, 'chat_group_messages', rows, (sender) => (
-    sender === user.id ? user.name : (names.get(sender) || 'usuário')
-  ));
-  const messages = rows.map((row) => ({
+  const found = data || [];
+  return { rows: found.slice(0, cap), older: found.length > cap };
+}
+
+function packMessages(rows, nameFor, quotes) {
+  return rows.slice().reverse().map((row) => ({
     id: row.id,
     from: row.sender,
-    name: row.sender === user.id ? user.name : (names.get(row.sender) || 'usuário'),
+    name: nameFor(row.sender),
     text: row.body || '',
     kind: row.kind || 'text',
     mediaUrl: '',
     reply: quotes.get(row.reply_to) || null,
     time: Date.parse(row.created_at),
   }));
-  send(ws, { type: 'thread', group, messages, ticket });
+}
+
+async function pushMedia(ws, db, rows, withId, ticket) {
   const paths = rows.map((row) => row.media_path).filter(Boolean);
   if (!paths.length || ws.readyState !== 1) return;
-  const signed = await signMany(user.db, paths);
+  const signed = await signMany(db, paths);
   const urls = [];
   for (const row of rows) {
     const mediaUrl = row.media_path && signed.get(row.media_path);
     if (mediaUrl) urls.push({ id: row.id, mediaUrl });
   }
-  if (urls.length && ws.readyState === 1) send(ws, { type: 'media', with: groupId, ticket, urls });
+  if (urls.length && ws.readyState === 1) send(ws, { type: 'media', with: withId, ticket, urls });
+}
+
+async function openGroup(ws, user, groupId, ticket) {
+  if (!knownGroup(user, groupId) && user.rosterTask) await user.rosterTask;
+  const group = knownGroup(user, groupId);
+  if (!UUID.test(groupId) || !group) {
+    send(ws, { type: 'notice', text: 'Você não participa deste grupo.' });
+    return;
+  }
+  const names = new Map(group.members.map((member) => [member.id, member.username]));
+  const nameFor = (sender) => (sender === user.id ? user.name : (names.get(sender) || 'usuário'));
+  const [page, floor] = await Promise.all([
+    messagePage(user.db, 'chat_group_messages', (query) => query.eq('group_id', groupId)),
+    groupFloor(user.db, groupId),
+  ]);
+  const rows = page.rows.filter((row) => !floor || Date.parse(row.created_at) >= floor);
+  const older = rows.length ? page.older : false;
+  const quotes = await replyMap(user.db, 'chat_group_messages', rows, nameFor);
+  send(ws, { type: 'thread', group, messages: packMessages(rows, nameFor, quotes), older, floor, ticket });
+  await pushMedia(ws, user.db, rows, groupId, ticket);
 }
 
 async function outgoing(user, text, kind, mediaPath) {
@@ -916,56 +970,95 @@ async function sendGroupMessage(user, groupId, text, kind, mediaPath, replyTo) {
   })));
 }
 
+async function acceptedFriend(db, id, otherId) {
+  const { data, error } = await db
+    .from('friendships')
+    .select('status')
+    .or(`and(requester.eq.${id},addressee.eq.${otherId}),and(requester.eq.${otherId},addressee.eq.${id})`)
+    .eq('status', 'accepted')
+    .maybeSingle();
+  if (error) throw error;
+  return !!data;
+}
+
 async function openThread(ws, user, otherId, ticket) {
-  if (!UUID.test(otherId) || !isFriend(user, otherId) || await blockedPair(user.db, user.id, otherId)) {
+  if (!UUID.test(otherId) || otherId === user.id) {
     send(ws, { type: 'notice', text: 'Só dá para conversar com um amigo aceito.' });
     return;
   }
-  const friend = user.social.friends.find((f) => f.id === otherId);
+  const known = user.social?.friends?.find((f) => f.id === otherId);
   const pair = `and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`;
-  const [hidden, first] = await Promise.all([
+  const [allowed, hidden, page, profile, floor] = await Promise.all([
+    known
+      ? blockedPair(user.db, user.id, otherId).then((blocked) => !blocked)
+      : Promise.all([
+        acceptedFriend(user.db, user.id, otherId),
+        blockedPair(user.db, user.id, otherId),
+      ]).then(([accepted, blocked]) => accepted && !blocked),
     hiddenIds(user.db, user.id),
-    user.db
-      .from('direct_messages')
-      .select('id, sender, body, kind, media_path, created_at, reply_to')
-      .or(pair)
-      .order('created_at', { ascending: false })
-      .limit(50),
+    messagePage(user.db, 'direct_messages', (query) => query.or(pair)),
+    known ? Promise.resolve(null) : user.db.from('profiles').select('username, public_key').eq('id', otherId).maybeSingle(),
+    pairFloor(user.db, user.id, otherId),
   ]);
-  let { data, error } = first;
-  if (error && missingColumn(error)) {
-    ({ data, error } = await user.db
-      .from('direct_messages')
-      .select('id, sender, body, created_at')
-      .or(pair)
-      .order('created_at', { ascending: false })
-      .limit(50));
+  if (!allowed) {
+    send(ws, { type: 'notice', text: 'Só dá para conversar com um amigo aceito.' });
+    return;
   }
-  if (error) throw error;
-  const rows = (data || []).filter((m) => !hidden.has(m.id)).reverse();
-  const quotes = await replyMap(user.db, 'direct_messages', rows, (sender) => (
-    sender === user.id ? user.name : friend.username
-  ));
-  const messages = rows.map((m) => ({
-    id: m.id,
-    from: m.sender,
-    name: m.sender === user.id ? user.name : friend.username,
-    text: m.body || '',
-    kind: m.kind || 'text',
-    mediaUrl: '',
-    reply: quotes.get(m.reply_to) || null,
-    time: Date.parse(m.created_at),
-  }));
-  send(ws, { type: 'thread', with: friend, messages, ticket });
-  const paths = rows.map((m) => m.media_path).filter(Boolean);
-  if (!paths.length || ws.readyState !== 1) return;
-  const signed = await signMany(user.db, paths);
-  const urls = [];
-  for (const row of rows) {
-    const mediaUrl = row.media_path && signed.get(row.media_path);
-    if (mediaUrl) urls.push({ id: row.id, mediaUrl });
+  let person = profile;
+  if (person?.error && missingColumn(person.error)) {
+    person = await user.db.from('profiles').select('username').eq('id', otherId).maybeSingle();
   }
-  if (urls.length && ws.readyState === 1) send(ws, { type: 'media', with: otherId, ticket, urls });
+  if (person?.error) throw person.error;
+  const friend = known || {
+    id: otherId,
+    username: person?.data?.username || 'usuário',
+    publicKey: person?.data?.public_key || '',
+  };
+  const rows = page.rows.filter((row) => !hidden.has(row.id) && (!floor || Date.parse(row.created_at) >= floor));
+  const older = rows.length ? page.older : false;
+  const nameFor = (sender) => (sender === user.id ? user.name : friend.username);
+  const quotes = await replyMap(user.db, 'direct_messages', rows, nameFor);
+  send(ws, { type: 'thread', with: friend, messages: packMessages(rows, nameFor, quotes), older, floor, ticket });
+  await pushMedia(ws, user.db, rows, otherId, ticket);
+}
+
+async function olderThread(ws, user, data) {
+  const before = Number(data.before);
+  if (!Number.isFinite(before)) return;
+  const ticket = data.ticket;
+  const groupId = typeof data.groupId === 'string' ? data.groupId : '';
+  if (groupId) {
+    const group = knownGroup(user, groupId);
+    if (!UUID.test(groupId) || !group) return;
+    const names = new Map(group.members.map((member) => [member.id, member.username]));
+    const nameFor = (sender) => (sender === user.id ? user.name : (names.get(sender) || 'usuário'));
+    const floor = await groupFloor(user.db, groupId);
+    const { rows, older } = await messagePage(user.db, 'chat_group_messages', (query) => {
+      const scoped = query.eq('group_id', groupId);
+      return floor ? scoped.gte('created_at', new Date(floor).toISOString()) : scoped;
+    }, before);
+    const quotes = await replyMap(user.db, 'chat_group_messages', rows, nameFor);
+    send(ws, { type: 'history', with: groupId, group: true, messages: packMessages(rows, nameFor, quotes), older, floor, ticket });
+    await pushMedia(ws, user.db, rows, groupId, ticket);
+    return;
+  }
+  const otherId = typeof data.userId === 'string' ? data.userId : '';
+  if (!UUID.test(otherId) || !isFriend(user, otherId) || await blockedPair(user.db, user.id, otherId)) return;
+  const friend = user.social.friends.find((item) => item.id === otherId);
+  const pair = `and(sender.eq.${user.id},recipient.eq.${otherId}),and(sender.eq.${otherId},recipient.eq.${user.id})`;
+  const [hidden, floor] = await Promise.all([
+    hiddenIds(user.db, user.id),
+    pairFloor(user.db, user.id, otherId),
+  ]);
+  let { rows, older } = await messagePage(user.db, 'direct_messages', (query) => {
+    const scoped = query.or(pair);
+    return floor ? scoped.gte('created_at', new Date(floor).toISOString()) : scoped;
+  }, before);
+  rows = rows.filter((row) => !hidden.has(row.id));
+  const nameFor = (sender) => (sender === user.id ? user.name : friend.username);
+  const quotes = await replyMap(user.db, 'direct_messages', rows, nameFor);
+  send(ws, { type: 'history', with: otherId, messages: packMessages(rows, nameFor, quotes), older, floor, ticket });
+  await pushMedia(ws, user.db, rows, otherId, ticket);
 }
 
 async function hideMessage(ws, user, messageId) {
@@ -1190,6 +1283,142 @@ async function clearThread(user, otherId) {
   if (peer) await pushRoster(peer);
 }
 
+async function retentionMap(db, ids) {
+  const unique = [...new Set(ids.filter(Boolean))];
+  const map = new Map();
+  if (!unique.length) return map;
+  const { data, error } = await db.from('profiles').select('id, retention_days').in('id', unique);
+  if (error) {
+    if (missingColumn(error)) return map;
+    throw error;
+  }
+  for (const row of data || []) map.set(row.id, validRetention(row.retention_days));
+  return map;
+}
+
+async function pairFloor(db, a, b) {
+  const people = await retentionMap(db, [a, b]);
+  const days = tighterRetention(people.get(a), people.get(b));
+  return days ? Date.now() - days * DAY_MS : 0;
+}
+
+async function groupFloor(db, groupId) {
+  const { data, error } = await db.from('chat_group_members').select('user_id').eq('group_id', groupId);
+  if (error) {
+    if (isMissing(error)) return 0;
+    throw error;
+  }
+  const people = await retentionMap(db, (data || []).map((row) => row.user_id));
+  let days = null;
+  for (const value of people.values()) days = tighterRetention(days, value);
+  return days ? Date.now() - days * DAY_MS : 0;
+}
+
+async function deleteExpired(user, table, scope, before) {
+  const cutoff = new Date(before).toISOString();
+  let removed = 0;
+  for (let page = 0; page < 20; page += 1) {
+    const { data, error } = await scope(
+      user.db.from(table).select('id, media_path').lt('created_at', cutoff).limit(200),
+    );
+    if (error) {
+      if (isMissing(error)) return removed;
+      throw error;
+    }
+    const rows = data || [];
+    if (!rows.length) break;
+    const paths = rows.map((row) => row.media_path).filter(Boolean);
+    for (let index = 0; index < paths.length; index += 50) {
+      const { error: storageError } = await user.db.storage.from('chat-media').remove(paths.slice(index, index + 50));
+      if (storageError) console.error('purge', storageError.message || storageError);
+    }
+    const { error: delError } = await user.db.from(table).delete().in('id', rows.map((row) => row.id));
+    if (delError) throw delError;
+    removed += rows.length;
+    if (rows.length < 200) break;
+  }
+  return removed;
+}
+
+async function purgeExpiredOnce(user) {
+  const { data: links, error } = await user.db
+    .from('friendships')
+    .select('requester, addressee')
+    .eq('status', 'accepted')
+    .or(`requester.eq.${user.id},addressee.eq.${user.id}`);
+  if (error) throw error;
+  const friendIds = [...new Set((links || []).map((link) => (link.requester === user.id ? link.addressee : link.requester)))];
+  const people = await retentionMap(user.db, [user.id, ...friendIds]);
+  user.retentionDays = people.get(user.id) || null;
+  for (const friendId of friendIds) {
+    const days = tighterRetention(user.retentionDays, people.get(friendId));
+    if (!days) continue;
+    const before = Date.now() - days * DAY_MS;
+    const pair = `and(sender.eq.${user.id},recipient.eq.${friendId}),and(sender.eq.${friendId},recipient.eq.${user.id})`;
+    const removed = await deleteExpired(user, 'direct_messages', (query) => query.or(pair), before);
+    if (!removed) continue;
+    sendTo(user.id, { type: 'expired', before, with: friendId });
+    sendTo(friendId, { type: 'expired', before, with: user.id });
+    void pushRoster(user);
+    const peer = [...users.values()].find((item) => item.id === friendId);
+    if (peer) void pushRoster(peer);
+  }
+  const { data: memberships, error: memberError } = await user.db.from('chat_group_members').select('group_id').eq('user_id', user.id);
+  if (memberError) {
+    if (isMissing(memberError)) return;
+    throw memberError;
+  }
+  for (const membership of memberships || []) {
+    const groupId = membership.group_id;
+    const { data: members, error: peopleError } = await user.db.from('chat_group_members').select('user_id').eq('group_id', groupId);
+    if (peopleError) {
+      if (isMissing(peopleError)) return;
+      throw peopleError;
+    }
+    const memberIds = (members || []).map((row) => row.user_id);
+    const groupPeople = await retentionMap(user.db, memberIds);
+    let days = null;
+    for (const value of groupPeople.values()) days = tighterRetention(days, value);
+    if (!days) continue;
+    const before = Date.now() - days * DAY_MS;
+    const removed = await deleteExpired(user, 'chat_group_messages', (query) => query.eq('group_id', groupId), before);
+    if (!removed) continue;
+    for (const memberId of memberIds) sendTo(memberId, { type: 'expired', before, group: groupId });
+  }
+}
+
+async function purgeExpired(user) {
+  if (user.purging) {
+    user.purgeAgain = true;
+    return;
+  }
+  user.purging = true;
+  try {
+    do {
+      user.purgeAgain = false;
+      await purgeExpiredOnce(user);
+    } while (user.purgeAgain);
+  } finally {
+    user.purging = false;
+  }
+}
+
+async function saveRetention(user, days) {
+  const value = validRetention(days);
+  const { error } = await user.db.from('profiles').update({ retention_days: value }).eq('id', user.id);
+  if (error) {
+    if (missingColumn(error)) {
+      sendTo(user.id, { type: 'retention', days: user.retentionDays || 0 });
+      sendTo(user.id, { type: 'notice', text: 'Para a exclusão programada, rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
+      return;
+    }
+    throw error;
+  }
+  user.retentionDays = value;
+  sendTo(user.id, { type: 'retention', days: value || 0 });
+  await purgeExpired(user);
+}
+
 async function sendMessage(user, otherId, text, kind, mediaPath, replyTo) {
   if (!UUID.test(otherId) || !isFriend(user, otherId) || await blockedPair(user.db, user.id, otherId)) {
     return sendTo(user.id, { type: 'notice', text: 'Só dá para conversar com um amigo aceito.' });
@@ -1303,14 +1532,17 @@ wss.on('connection', (ws) => {
       try {
         await ensureProfile(user.db, user);
         void markConnected(user, true);
-        const gen = await publishRoster(user);
-        send(ws, { type: 'welcome', name: user.name, id: user.id });
-        void enrichRoster(user, gen)
-          .then(() => refreshFriends(user))
-          .catch((error) => console.error('roster', error?.message || error));
+        send(ws, { type: 'welcome', name: user.name, id: user.id, retention: user.retentionDays || 0 });
+        void purgeExpired(user).catch((err) => console.error('purge', err?.message || err));
+        const pendingRoster = publishRoster(user);
+        user.rosterTask = pendingRoster;
+        void pendingRoster
+          .then((gen) => enrichRoster(user, gen).then(() => refreshFriends(user)))
+          .catch((error) => console.error('roster', error?.message || error))
+          .finally(() => { if (user.rosterTask === pendingRoster) user.rosterTask = null; });
       } catch (error) {
         fail(ws, error);
-        send(ws, { type: 'welcome', name: user.name, id: user.id });
+        send(ws, { type: 'welcome', name: user.name, id: user.id, retention: user.retentionDays || 0 });
       }
       return;
     }
@@ -1345,6 +1577,11 @@ wss.on('connection', (ws) => {
           if (data.groupId) await openGroup(ws, user, data.groupId, data.ticket);
           else await openThread(ws, user, data.userId, data.ticket);
         }
+      } else if (data.type === 'history') {
+        if (ws.historyBusy) return;
+        ws.historyBusy = true;
+        try { await olderThread(ws, user, data); }
+        finally { ws.historyBusy = false; }
       } else if (data.type === 'group_create') {
         if (!limited(ws, 'group_create')) await createGroup(user, data.name, data.memberIds);
       } else if (data.type === 'group_leave') {
@@ -1361,6 +1598,8 @@ wss.on('connection', (ws) => {
         if (!limited(ws, 'hide')) await hideMessage(ws, user, data.messageId);
       } else if (data.type === 'clear') {
         if (!limited(ws, 'clear')) await clearThread(user, data.userId);
+      } else if (data.type === 'retention') {
+        if (!limited(ws, 'retention')) await saveRetention(user, data.days);
       } else if (data.type === 'message') {
         const now = Date.now();
         if (now - ws.lastMsg < 300) return;
@@ -1386,3 +1625,12 @@ server.listen(PORT, '0.0.0.0', () => console.log(`interweb rodando em http://loc
 setInterval(() => {
   for (const sock of wss.clients) if (sock.readyState === 1) sock.ping();
 }, 20000);
+
+setInterval(() => {
+  const seen = new Set();
+  for (const user of signedIn.values()) {
+    if (!user || seen.has(user.id)) continue;
+    seen.add(user.id);
+    void purgeExpired(user).catch((err) => console.error('purge', err?.message || err));
+  }
+}, 15 * 60 * 1000);

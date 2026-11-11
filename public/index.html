@@ -1333,6 +1333,29 @@
       color: var(--accent-ink);
     }
 
+    .retention {
+      flex-wrap: wrap;
+    }
+
+    .retention span:nth-child(2) {
+      flex: 1;
+      min-width: 0;
+    }
+
+    #retention {
+      flex: 1 0 calc(100% - 56px);
+      max-width: none;
+      margin-left: 56px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--bg);
+      color: var(--ink);
+      font: inherit;
+      font-size: .9rem;
+      font-weight: 700;
+      padding: 10px 12px;
+    }
+
     .settings-note {
       margin: 4px 0 0;
       padding: 14px 16px;
@@ -1570,6 +1593,19 @@
         <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
         <span><strong>iPhone</strong><small id="iosAppText">Toque para ver como instalar.</small></span>
       </button>
+      <label class="setting retention" for="retention">
+        <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 8v5l3 2"/></svg></span>
+        <span><strong>Exclusão programada</strong><small id="retentionText">As conversas ficam guardadas até alguém apagar.</small></span>
+        <select id="retention" aria-label="Prazo da exclusão programada">
+          <option value="0">Não</option>
+          <option value="7">1 semana</option>
+          <option value="14">2 semanas</option>
+          <option value="30">1 mês</option>
+          <option value="90">3 meses</option>
+          <option value="180">6 meses</option>
+          <option value="365">12 meses</option>
+        </select>
+      </label>
       <button type="button" class="setting" id="installBtn">
         <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
         <span><strong>Tela de início</strong><small id="installText">Adicione o interweb à tela de início do aparelho.</small></span>
@@ -1648,9 +1684,11 @@
     const storeKey = (kind, id) => (kind === 'group' ? `g:${id}` : id);
     let connecting = false;
     let friends = [], incoming = [], outgoing = [], online = [], results = [];
-    let pendingRoster = null;
-    let rosterWait = 0;
     let openTicket = 0, threadReady = false;
+    let olderLoading = false;
+    let wantOlder = false;
+    let revealId = '';
+    let historyPages = 0;
     const unread = new Set();
     const pendingLive = [];
     const threadCache = new Map();
@@ -1740,6 +1778,12 @@
       outbox.length = 0;
       try { localStorage.removeItem('iw-threads'); } catch { /* a saída segue */ }
       try { sessionStorage.removeItem('iw-open'); } catch { /* a saída segue */ }
+      friends = [];
+      groups = [];
+      incoming = [];
+      outgoing = [];
+      blocked = [];
+      peopleStamp = '';
     await sb.auth.signOut();
       if (ws) ws.close();
       chatEl.classList.remove('on', 'thread');
@@ -1891,6 +1935,10 @@
       closeMsgMenu();
       box.replaceChildren();
       paintedKey = '';
+      olderLoading = false;
+      wantOlder = false;
+      revealId = '';
+      historyPages = 0;
       rememberOpen();
       renderPeople();
     }
@@ -1900,12 +1948,16 @@
       showSettings(false);
       stopRecording(true);
       pinned = true;
+      olderLoading = false;
+      wantOlder = false;
+      revealId = '';
+      historyPages = 0;
       const ticket = ++openTicket;
       pendingLive.length = 0;
       const cached = freshCache(person.id);
-      if (cached) {
+      if (cached && cached.length) {
         setThread(person, false, 'direct');
-        showThread(cached, '', true);
+        showThread(cached.slice(-20), '', true);
         threadReady = true;
         if (!narrow()) $('msgInput').focus();
     } else {
@@ -1970,12 +2022,28 @@
       } catch { /* a conversa reabre na próxima atualização */ }
     }
 
+    function showCachedThread(person, kind) {
+      const cached = freshCache(storeKey(kind, person.id));
+      if (cached && cached.length) {
+        if (!threadReady) {
+          setThread(person, false, kind);
+          showThread(cached.slice(-20), '', true);
+          threadReady = true;
+          if (!narrow()) $('msgInput').focus();
+        }
+        return;
+      }
+      if (!threadReady) setThread(person, true, kind);
+    }
+
     function closeThreadMenu() {
       $('threadMenu').hidden = true;
       $('threadMenuBtn').setAttribute('aria-expanded', 'false');
     }
 
     function closeFind() {
+      wantOlder = false;
+      revealId = '';
       $('findBar').hidden = true;
       $('findInput').value = '';
       $('findCount').textContent = '';
@@ -2036,18 +2104,12 @@
       const list = $('findList');
       list.replaceChildren();
       const visible = new Set(findHits.map((node) => node.dataset.id).filter(Boolean));
-      (payload.results || []).filter((item) => item.id && !visible.has(item.id)).forEach((item) => {
+      (payload.results || []).filter((item) => item.id && !visible.has(item.id) && !isSeal(item.text)).forEach((item) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'find-hit';
         btn.textContent = item.text;
-        btn.onclick = () => {
-          const node = [...box.children].find((el) => el.dataset && el.dataset.id === item.id);
-          if (!node) return;
-          findHits = [node];
-          findAt = 0;
-          showFindHit();
-        };
+        btn.onclick = () => ensureVisible(item.id);
         list.appendChild(btn);
       });
       if (!findHits.length) $('findCount').textContent = (payload.results || []).length ? String(payload.results.length) : '0';
@@ -2058,6 +2120,8 @@
       closeLibrary();
       $('findBar').hidden = false;
       $('findInput').focus();
+      wantOlder = true;
+      requestOlder();
     }
 
     async function showLibrary(payload) {
@@ -2211,13 +2275,17 @@
       stopRecording(true);
       $('groupForm').hidden = true;
       pinned = true;
+      olderLoading = false;
+      wantOlder = false;
+      revealId = '';
+      historyPages = 0;
       const ticket = ++openTicket;
       pendingLive.length = 0;
       const cached = freshCache(storeKey('group', group.id));
       const person = { id: group.id, username: group.name };
-      if (cached) {
+      if (cached && cached.length) {
         setThread(person, false, 'group');
-        showThread(cached, '', true);
+        showThread(cached.slice(-20), '', true);
         threadReady = true;
         if (!narrow()) $('msgInput').focus();
       } else {
@@ -2650,6 +2718,39 @@
 
     $('settingsBtn').onclick = () => showSettings(!chatEl.classList.contains('settings'));
     $('settingsBack').onclick = () => showSettings(false);
+
+    const retentionChoices = [0, 7, 14, 30, 90, 180, 365];
+    let retentionDays = 0;
+    function retentionLabel(days) {
+      return { 7: '1 semana', 14: '2 semanas', 30: '1 mês', 90: '3 meses', 180: '6 meses', 365: '12 meses' }[days] || '';
+    }
+    function showRetention(days) {
+      retentionDays = retentionChoices.includes(Number(days)) ? Number(days) : 0;
+      $('retention').value = String(retentionDays);
+      $('retentionText').textContent = retentionDays
+        ? `Conversas com mais de ${retentionLabel(retentionDays)} somem para todo mundo.`
+        : 'As conversas ficam guardadas até alguém apagar.';
+      try { if (myId) localStorage.setItem(`iw-retention:${myId}`, String(retentionDays)); } catch { /* a escolha segue nesta sessão */ }
+    }
+    function applySavedRetention() {
+      if (!myId) return;
+      const days = Number(localStorage.getItem(`iw-retention:${myId}`));
+      if (!retentionChoices.includes(days) || !days) return;
+      showRetention(days);
+      forgetOlder(Date.now() - days * 86400000, () => true);
+    }
+    $('retention').addEventListener('change', () => {
+      const days = Number($('retention').value) || 0;
+      if (days) {
+        const label = retentionLabel(days);
+        const ok = window.confirm(`Apagar as conversas com mais de ${label}? Elas somem para você e para quem conversou, também no banco.`);
+        if (!ok) {
+          $('retention').value = String(retentionDays || 0);
+          return;
+        }
+      }
+      send({ type: 'retention', days });
+    });
     async function installApp() {
       if (installEvent) {
         installEvent.prompt();
@@ -2715,13 +2816,16 @@
       const kind = m.kind || 'text';
       const sealed = isSeal(m.text);
       if (kind === 'image' || kind === 'video' || kind === 'audio') {
+        const wait = document.createElement('div');
+        wait.className = 'media-wait';
+        wait.textContent = kind === 'image' ? 'Foto' : kind === 'audio' ? 'Áudio' : 'Vídeo';
+        el.appendChild(wait);
+        el.dataset.mediaKind = kind;
+        if (m.mediaUrl) el.dataset.watchUrl = m.mediaUrl;
         if (sealed) {
           el.dataset.seal = '1';
-          const wait = document.createElement('div');
-          wait.className = 'media-wait';
-          wait.textContent = kind === 'image' ? 'Foto' : kind === 'audio' ? 'Áudio' : 'Vídeo';
-          el.appendChild(wait);
           readySeal(m.text, m.from).then((opened) => {
+            if (!el.isConnected) return;
             if (!opened || !opened.k) {
               wait.textContent = 'Mídia protegida neste aparelho.';
               return;
@@ -2729,23 +2833,23 @@
             el.dataset.mediaKey = opened.k;
             el.dataset.mediaMime = opened.mime || '';
             el.dataset.seal = '';
-            const url = m.mediaUrl || el.dataset.pendingUrl || '';
-            if (url) mountMedia(el, url, kind);
+            const url = m.mediaUrl || el.dataset.pendingUrl || el.dataset.watchUrl || '';
+            if (url) el.dataset.watchUrl = url;
+            if (el.dataset.near === '1') mountMedia(el, url, kind);
           });
-        } else if (m.mediaUrl) el.appendChild(mediaView(kind === 'image' ? 'img' : kind === 'video' ? 'video' : 'audio', m.mediaUrl, kind === 'image' ? 'Foto' : ''));
-        else {
-          const wait = document.createElement('div');
-          wait.className = 'media-wait';
-          wait.textContent = kind === 'image' ? 'Foto' : kind === 'audio' ? 'Áudio' : 'Vídeo';
-          el.appendChild(wait);
         }
+        watchMedia(el);
       } else {
         const text = document.createElement('div');
         if (sealed) {
           text.textContent = '…';
           readySeal(m.text, m.from).then((opened) => {
+            if (!el.isConnected) return;
             text.textContent = opened && opened.t ? opened.t : 'Mensagem protegida. Ela só abre no aparelho em que esta conta criou a chave.';
-            if (opened && opened.t) el.dataset.text = opened.t;
+            if (opened && opened.t) {
+              el.dataset.text = opened.t;
+              refreshFind();
+            }
           });
         } else text.textContent = m.text || '';
         el.appendChild(text);
@@ -2986,6 +3090,47 @@
       return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
     }
 
+    let activeVoice = null;
+
+    function notePlayback(player, playing) {
+      if (playing) activeVoice = player;
+      else if (activeVoice === player) activeVoice = null;
+      try {
+        if (navigator.audioSession) navigator.audioSession.type = playing ? 'playback' : 'auto';
+      } catch { /* o navegador escolhe a sessão de áudio */ }
+      if (!navigator.mediaSession) return;
+      if (!playing) {
+        if (!activeVoice) navigator.mediaSession.playbackState = 'none';
+        return;
+      }
+      const who = ($('peer') && $('peer').textContent) || 'interweb';
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Áudio', artist: who });
+        navigator.mediaSession.playbackState = 'playing';
+        navigator.mediaSession.setActionHandler('play', () => {
+          const audio = activeVoice && activeVoice.querySelector('audio');
+          const button = activeVoice && activeVoice.querySelector('.voice-play');
+          if (audio && audio.paused && button) button.click();
+        });
+        navigator.mediaSession.setActionHandler('pause', () => {
+          if (activeVoice) stopVoice(activeVoice);
+        });
+      } catch { /* a reprodução segue sem a ficha do sistema */ }
+    }
+
+    function notePlaybackPosition(player) {
+      if (player !== activeVoice || !navigator.mediaSession || !navigator.mediaSession.setPositionState) return;
+      const audio = player.querySelector('audio');
+      if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: audio.duration,
+          playbackRate: audio.playbackRate || 1,
+          position: Math.min(audio.duration, audio.currentTime || 0),
+        });
+      } catch { /* a posição na tela bloqueada é opcional */ }
+    }
+
     function stopVoice(player) {
       if (!player) return;
       const audio = player.querySelector('audio');
@@ -2995,6 +3140,7 @@
         button.classList.remove('on');
         button.setAttribute('aria-label', 'Ouvir áudio');
       }
+      notePlayback(player, false);
     }
 
     function audioPlayer(url) {
@@ -3027,7 +3173,9 @@
       rate.type = 'button';
       rate.className = 'voice-rate';
       const audio = document.createElement('audio');
-      audio.preload = 'metadata';
+      audio.preload = 'auto';
+      audio.playsInline = true;
+      audio.setAttribute('playsinline', '');
       audio.src = url;
       audio.preservesPitch = true;
       audio.playbackRate = voiceRate();
@@ -3090,7 +3238,10 @@
         else revealDuration();
       });
       audio.addEventListener('durationchange', paint);
-      audio.addEventListener('timeupdate', () => { if (!scrubbing) paint(); });
+      audio.addEventListener('timeupdate', () => {
+        if (!scrubbing) paint();
+        notePlaybackPosition(wrap);
+      });
       audio.addEventListener('ended', () => {
         keepScroll(() => { audio.currentTime = 0; });
         stopVoice(wrap);
@@ -3104,6 +3255,8 @@
           audio.play().then(() => {
             play.classList.add('on');
             play.setAttribute('aria-label', 'Pausar áudio');
+            notePlayback(wrap, true);
+            notePlaybackPosition(wrap);
           }).catch(() => stopVoice(wrap));
         } else stopVoice(wrap);
       });
@@ -3407,6 +3560,7 @@
       row.previewReady = true;
       if (friend) friends.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.username.localeCompare(b.username, 'pt-BR'));
       else groups.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.name.localeCompare(b.name, 'pt-BR'));
+      rememberPeople();
     }
 
     function threadKey(messages) {
@@ -3439,6 +3593,7 @@
               time: m.time || 0,
               reply: m.reply && m.reply.id ? { id: m.reply.id, from: m.reply.from || '', name: m.reply.name || '', text: m.reply.text || '', kind: m.reply.kind || 'text' } : null,
             })),
+            older: entry.older === true || (entry.older !== false && entry.messages.length >= 20),
           };
         }
         try { localStorage.setItem('iw-threads', JSON.stringify({ user: myId, chats })); } catch { /* sem espaço */ }
@@ -3452,9 +3607,104 @@
         if (!raw || raw.user !== myId || !raw.chats) return;
         for (const [id, entry] of Object.entries(raw.chats)) {
           if (!entry || !Array.isArray(entry.messages)) continue;
-          threadCache.set(id, { at: entry.at || 0, messages: entry.messages.slice(-50) });
+          threadCache.set(id, {
+            at: entry.at || 0,
+            messages: entry.messages.slice(-50),
+            older: entry.older === true || (entry.older !== false && entry.messages.length >= 20),
+          });
         }
       } catch { /* cache opcional */ }
+    }
+
+    function rememberPeople() {
+      if (!myId) return;
+      try {
+        localStorage.setItem('iw-people', JSON.stringify({
+          user: myId,
+          friends: friends.map((friend) => ({
+            id: friend.id,
+            username: friend.username,
+            preview: friend.preview || '',
+            previewAt: friend.previewAt || 0,
+            publicKey: friend.publicKey || '',
+          })),
+          groups: groups.map((group) => ({
+            id: group.id,
+            name: group.name,
+            preview: group.preview || '',
+            previewAt: group.previewAt || 0,
+            members: (group.members || []).map((member) => ({
+              id: member.id,
+              username: member.username,
+              publicKey: member.publicKey || '',
+            })),
+          })),
+          incoming: incoming.map((person) => ({ id: person.id, username: person.username })),
+          outgoing: outgoing.slice(),
+          blocked: blocked.map((person) => ({ id: person.id, username: person.username })),
+        }));
+      } catch { /* a lista continua na memória */ }
+    }
+
+    function restorePeople() {
+      if (!myId || friends.length || groups.length) return;
+      try {
+        const raw = JSON.parse(localStorage.getItem('iw-people') || 'null');
+        if (!raw || raw.user !== myId) return;
+        friends = Array.isArray(raw.friends) ? raw.friends : [];
+        groups = Array.isArray(raw.groups) ? raw.groups : [];
+        incoming = Array.isArray(raw.incoming) ? raw.incoming : [];
+        outgoing = Array.isArray(raw.outgoing) ? raw.outgoing : [];
+        blocked = Array.isArray(raw.blocked) ? raw.blocked : [];
+        friends.forEach((friend) => rememberPublicKey(friend.id, friend.publicKey));
+        groups.forEach((group) => (group.members || []).forEach((member) => rememberPublicKey(member.id, member.publicKey)));
+      } catch { /* a lista vem do servidor */ }
+    }
+
+    function forgetOlder(before, include) {
+      if (!before) return;
+      for (const [key, entry] of threadCache) {
+        if (!include(key)) continue;
+        entry.messages = entry.messages.filter((msg) => msg.pending || !msg.time || msg.time >= before);
+      }
+      const key = currentId ? storeKey(currentKind, currentId) : '';
+      if (key && include(key)) {
+        let removed = false;
+        [...box.querySelectorAll('.msg')].forEach((node) => {
+          const time = Number(node.dataset.time) || 0;
+          if (time && time < before) {
+            node.remove();
+            removed = true;
+          }
+        });
+        if (removed && !box.querySelector('.msg')) {
+          const el = document.createElement('div');
+          el.className = 'sys';
+          el.textContent = 'Nenhuma mensagem ainda. Diga olá.';
+          box.replaceChildren(el);
+          paintedKey = '';
+        } else if (removed) {
+          const cached = threadCache.get(key);
+          paintedKey = cached ? threadKey(cached.messages) : '';
+        }
+      }
+      friends.forEach((friend) => {
+        if (include(friend.id) && friend.previewAt && friend.previewAt < before) {
+          friend.preview = '';
+          friend.previewAt = 0;
+          friend.previewReady = true;
+        }
+      });
+      groups.forEach((group) => {
+        if (include(storeKey('group', group.id)) && group.previewAt && group.previewAt < before) {
+          group.preview = '';
+          group.previewAt = 0;
+          group.previewReady = true;
+        }
+      });
+      rememberThreads();
+      rememberPeople();
+      renderPeople();
     }
 
     let userScrolling = false;
@@ -3481,6 +3731,7 @@
       }
       if (event && event.type === 'scroll') {
         if (nearBottom()) pinned = true;
+        else if (box.scrollTop < 120) requestOlder();
         return;
       }
       pinToSend = false;
@@ -3597,6 +3848,124 @@
       return a.from === b.from && a.text === b.text && a.time === b.time;
     }
 
+    let findRefresh = 0;
+    function refreshFind() {
+      if ($('findBar').hidden) return;
+      clearTimeout(findRefresh);
+      findRefresh = setTimeout(() => markLocalHits($('findInput').value), 60);
+    }
+
+    function ensureVisible(id) {
+      const node = [...box.querySelectorAll('.msg')].find((el) => el.dataset.id === id);
+      if (node) {
+        revealId = '';
+        pinned = false;
+        findHits = [node];
+        findAt = 0;
+        showFindHit();
+        return;
+      }
+      revealId = id;
+      wantOlder = true;
+      requestOlder();
+    }
+
+    let mediaWatch = null;
+    function watchMedia(el) {
+      if (!mediaWatch) {
+        mediaWatch = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            const node = entry.target;
+            if (!entry.isIntersecting) return;
+            node.dataset.near = '1';
+            mediaWatch.unobserve(node);
+            const url = node.dataset.watchUrl || node.dataset.pendingUrl || '';
+            if (!url || (node.dataset.seal === '1' && !node.dataset.mediaKey)) return;
+            mountMedia(node, url, node.dataset.mediaKind || 'image');
+          });
+        }, { root: box, rootMargin: '640px 0px' });
+      }
+      mediaWatch.observe(el);
+    }
+
+    function offerMedia(node, url, kind) {
+      if (!node || !url || node.querySelector('.media')) return;
+      node.dataset.watchUrl = url;
+      node.dataset.pendingUrl = url;
+      if (kind) node.dataset.mediaKind = kind;
+      if (node.dataset.near !== '1') return;
+      if (node.dataset.seal === '1' && !node.dataset.mediaKey) return;
+      mountMedia(node, url, node.dataset.mediaKind || kind || 'image');
+    }
+
+    function prependMessages(messages) {
+      if (!messages.length) return;
+      const before = box.scrollHeight;
+      const top = box.scrollTop;
+      ownScroll = true;
+      const frag = document.createDocumentFragment();
+      messages.forEach((item) => frag.appendChild(messageNode(item)));
+      box.insertBefore(frag, box.querySelector('.msg') || box.firstChild);
+      box.scrollTop = top + (box.scrollHeight - before);
+      setTimeout(() => { ownScroll = false; }, 160);
+    }
+
+    function requestOlder() {
+      if (!currentId || !threadReady || olderLoading || historyPages > 40) return;
+      const key = storeKey(currentKind, currentId);
+      const entry = threadCache.get(key);
+      if (!entry || entry.older === false) return;
+      const domIds = new Set([...box.querySelectorAll('.msg')].map((node) => node.dataset.id).filter(Boolean));
+      const oldestPainted = [...box.querySelectorAll('.msg')].find((node) => node.dataset.id);
+      const oldestTime = oldestPainted ? Number(oldestPainted.dataset.time) || 0 : Infinity;
+      const above = entry.messages
+        .filter((msg) => msg.id && !domIds.has(msg.id) && !msg.pending && msg.time <= oldestTime)
+        .sort((a, b) => a.time - b.time);
+      if (above.length) {
+        prependMessages(above.slice(-30));
+        refreshFind();
+        if (wantOlder || revealId) {
+          requestAnimationFrame(() => {
+            if (revealId) ensureVisible(revealId);
+            else requestOlder();
+          });
+        }
+        return;
+      }
+      const oldest = entry.messages.filter((msg) => msg.id && msg.time).sort((a, b) => a.time - b.time)[0];
+      if (!oldest) {
+        entry.older = false;
+        return;
+      }
+      olderLoading = true;
+      historyPages += 1;
+      send(currentKind === 'group'
+        ? { type: 'history', groupId: currentId, before: oldest.time, ticket: openTicket }
+        : { type: 'history', userId: currentId, before: oldest.time, ticket: openTicket });
+    }
+
+    function applyHistory(m) {
+      const kind = m.group ? 'group' : 'direct';
+      if (m.with !== currentId || kind !== currentKind) return;
+      if (m.ticket != null && m.ticket !== openTicket) return;
+      olderLoading = false;
+      const key = storeKey(kind, currentId);
+      const entry = threadCache.get(key) || { at: Date.now(), messages: [], older: true };
+      const ids = new Set(entry.messages.map((msg) => msg.id).filter(Boolean));
+      const floor = Number(m.floor) || 0;
+      if (floor) entry.messages = entry.messages.filter((msg) => msg.pending || !msg.time || msg.time >= floor);
+      const fresh = (m.messages || []).filter((msg) => msg.id && !ids.has(msg.id) && (!floor || !msg.time || msg.time >= floor));
+      entry.messages = fresh.concat(entry.messages).sort((a, b) => a.time - b.time);
+      entry.older = fresh.length ? !!m.older : false;
+      entry.at = Date.now();
+      threadCache.set(key, entry);
+      if (fresh.length) prependMessages(fresh);
+      rememberThreads();
+      refreshFind();
+      if (revealId) ensureVisible(revealId);
+      if ((wantOlder || box.scrollTop < 120) && entry.older) requestOlder();
+    }
+
     function applyThread(m) {
       const subject = m.group || m.with;
       if (m.group) (m.group.members || []).forEach((member) => rememberPublicKey(member.id, member.publicKey));
@@ -3610,10 +3979,18 @@
       if (prevEntry && Date.now() - prevEntry.at < 20 * 60 * 1000) {
         for (const item of prevEntry.messages) if (item.mediaUrl && item.id) previous.set(item.id, item.mediaUrl);
       }
-      const history = (m.messages || []).map((msg) => (!msg.mediaUrl && previous.has(msg.id) ? { ...msg, mediaUrl: previous.get(msg.id) } : msg));
+      const floor = Number(m.floor) || 0;
+      const history = (m.messages || [])
+        .filter((msg) => !floor || !msg.time || msg.time >= floor)
+        .map((msg) => (!msg.mediaUrl && previous.has(msg.id) ? { ...msg, mediaUrl: previous.get(msg.id) } : msg));
       const live = pendingLive.splice(0, pendingLive.length);
       const kept = (threadCache.get(key)?.messages || []).filter((item) => item.pending && !history.some((saved) => sameMessage(saved, item) || (item.text && saved.text === item.text && saved.from === item.from)));
-      threadCache.set(key, { at: Date.now(), messages: history.concat(kept) });
+      const ids = new Set(history.map((msg) => msg.id).filter(Boolean));
+      const firstTime = history.length ? history[0].time : Infinity;
+      const prev = threadCache.get(key);
+      const keptOlder = (prev?.messages || []).filter((msg) => msg.id && !msg.pending && !ids.has(msg.id) && msg.time < firstTime && (!floor || msg.time >= floor));
+      const older = keptOlder.length ? prev.older === true : !!m.older;
+      threadCache.set(key, { at: Date.now(), messages: keptOlder.concat(history).concat(kept), older });
       const last = history[history.length - 1] || live[live.length - 1];
       if (last) notePreview(subject.id, previewText(last), last.time);
       const wasReady = threadReady;
@@ -3685,8 +4062,8 @@
         if (!viewing || (m.ticket != null && m.ticket !== openTicket)) continue;
         const node = [...box.children].find((el) => el.dataset && el.dataset.id === item.id);
         if (!node || node.querySelector('.media')) continue;
-        const kind = (row && row.kind) || 'image';
-        mountMedia(node, item.mediaUrl, kind);
+        const kind = (row && row.kind) || node.dataset.mediaKind || 'image';
+        offerMedia(node, item.mediaUrl, kind);
       }
       if (cached && viewing && (m.ticket == null || m.ticket === openTicket)) paintedKey = threadKey(cached.messages);
       rememberThreads();
@@ -3728,30 +4105,19 @@
     }
 
     function applyRoster(m) {
-      if (!m.previews) {
-        (m.friends || []).forEach((friend) => rememberPublicKey(friend.id, friend.publicKey));
-        (m.groups || []).forEach((group) => (group.members || []).forEach((member) => rememberPublicKey(member.id, member.publicKey)));
-        pendingRoster = m;
-        clearTimeout(rosterWait);
-        rosterWait = setTimeout(() => {
-          if (!pendingRoster) return;
-          const waiting = pendingRoster;
-          pendingRoster = null;
-          applyRoster({ ...waiting, previews: true });
-        }, 2000);
-        return;
-      }
-      clearTimeout(rosterWait);
-      pendingRoster = null;
-      const previewReady = true;
+      const previewReady = !!m.previews;
       const previous = new Map(friends.map((friend) => [friend.id, friend]));
       friends = (m.friends || []).map((friend) => {
         rememberPublicKey(friend.id, friend.publicKey);
         const cached = threadCache.get(friend.id);
         const last = cached && cached.messages.filter((item) => !item.pending).at(-1);
         const prior = previous.get(friend.id);
-        const preview = friend.preview || (last ? previewText(last) : '') || (!previewReady && prior ? prior.preview : '') || '';
-        const previewAt = friend.previewAt || (last ? last.time : 0) || (!previewReady && prior ? prior.previewAt : 0) || 0;
+        const preview = previewReady
+          ? (friend.preview || '')
+          : ((last ? previewText(last) : '') || (prior && prior.preview) || '');
+        const previewAt = previewReady
+          ? (friend.previewAt || 0)
+          : ((last ? last.time : 0) || (prior && prior.previewAt) || 0);
         return {
           ...friend,
           preview,
@@ -3759,15 +4125,19 @@
           previewReady: previewReady || !!preview || !!(prior && prior.previewReady),
         };
       });
-      if (!previewReady) friends.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.username.localeCompare(b.username, 'pt-BR'));
+      friends.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.username.localeCompare(b.username, 'pt-BR'));
       const previousGroups = new Map(groups.map((group) => [group.id, group]));
       groups = (m.groups || []).map((group) => {
         (group.members || []).forEach((member) => rememberPublicKey(member.id, member.publicKey));
         const prior = previousGroups.get(group.id);
         const cached = threadCache.get(storeKey('group', group.id));
         const last = cached && cached.messages.filter((item) => !item.pending).at(-1);
-        const preview = group.preview || (last ? previewText(last) : '') || (!previewReady && prior ? prior.preview : '') || '';
-        const previewAt = group.previewAt || (last ? last.time : 0) || (!previewReady && prior ? prior.previewAt : 0) || 0;
+        const preview = previewReady
+          ? (group.preview || '')
+          : ((last ? previewText(last) : '') || (prior && prior.preview) || '');
+        const previewAt = previewReady
+          ? (group.previewAt || 0)
+          : ((last ? last.time : 0) || (prior && prior.previewAt) || 0);
         return {
           ...group,
           members: group.members || [],
@@ -3798,6 +4168,7 @@
         $('peer').title = group ? group.members.map((member) => member.username).join(', ') : '';
       }
       if (pendingNotice) openFromNotice(pendingNotice);
+      rememberPeople();
     }
 
     function fitScreen() {
@@ -3833,6 +4204,13 @@
         connecting = false;
         return logout();
       }
+      if (data.session.user) myId = data.session.user.id;
+      restoreThreads();
+      if (!friends.length && !groups.length) restorePeople();
+      applySavedRetention();
+      const savedChat = currentId ? null : savedOpen();
+      if (savedChat) showCachedThread({ id: savedChat.id, username: savedChat.name || '…' }, savedChat.kind === 'group' ? 'group' : 'direct');
+      renderPeople();
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}`);
       connecting = false;
@@ -3852,24 +4230,19 @@
         myName = m.name;
           myId = m.id;
           restoreThreads();
+          if (!friends.length && !groups.length) restorePeople();
+          showRetention(Number(m.retention) || 0);
+          if (retentionDays) forgetOlder(Date.now() - retentionDays * 86400000, () => true);
           ensureIdentity().catch(() => {});
           const saved = currentId ? null : savedOpen();
-          if (saved) {
-            currentKind = saved.kind === 'group' ? 'group' : 'direct';
-            currentId = saved.id;
-          }
+          if (saved) showCachedThread({ id: saved.id, username: saved.name || '…' }, saved.kind === 'group' ? 'group' : 'direct');
+          else if (currentId && !threadReady) showCachedThread({ id: currentId, username: $('peer').textContent || '…' }, currentKind);
+          renderPeople();
           subscribePush().then((result) => {
             if (result === 'missing' || !chatEl.classList.contains('settings')) return;
             settingsNote(result === 'saved' ? '' : pushNote(result));
           });
           if (currentId) {
-            const cached = freshCache(storeKey(currentKind, currentId));
-            const person = { id: currentId, username: (saved && saved.name) || $('peer').textContent || '…' };
-            if (cached && !threadReady) {
-              setThread(person, false, currentKind);
-              showThread(cached, '', true);
-              threadReady = true;
-            } else if (!threadReady) setThread(person, true, currentKind);
             send(currentKind === 'group'
               ? { type: 'open', groupId: currentId, ticket: openTicket }
               : { type: 'open', userId: currentId, ticket: openTicket });
@@ -3882,6 +4255,8 @@
           renderPeople();
         } else if (m.type === 'thread') {
           applyThread(m);
+        } else if (m.type === 'history') {
+          applyHistory(m);
         } else if (m.type === 'media') {
           applyMedia(m);
         } else if (m.type === 'library') {
@@ -3891,6 +4266,18 @@
         } else if (m.type === 'blocked') {
           hint('Contato bloqueado.');
           if (currentId === m.userId) showPeople();
+        } else if (m.type === 'retention') {
+          showRetention(Number(m.days) || 0);
+          if (retentionDays) forgetOlder(Date.now() - retentionDays * 86400000, () => true);
+        } else if (m.type === 'expired') {
+          const before = Number(m.before) || 0;
+          if (before) {
+            forgetOlder(before, (key) => {
+              if (m.group) return key === storeKey('group', m.group);
+              if (m.with) return key === m.with;
+              return true;
+            });
+          }
         } else if (m.type === 'thread_cleared') {
           threadCache.delete(m.with);
           const friend = friends.find((item) => item.id === m.with);
@@ -4319,7 +4706,6 @@
 
     document.addEventListener('visibilitychange', () => {
       chatEl.classList.toggle('concealed', document.visibilityState !== 'visible');
-      if (document.visibilityState !== 'visible') document.querySelectorAll('.voice').forEach(stopVoice);
       fitScreen();
       resumeConnection();
     });

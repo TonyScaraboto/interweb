@@ -9,6 +9,10 @@ create table if not exists public.profiles (
 
 alter table public.profiles add column if not exists connected boolean not null default true;
 alter table public.profiles add column if not exists public_key text;
+alter table public.profiles add column if not exists retention_days integer;
+alter table public.profiles drop constraint if exists profiles_retention_days_check;
+alter table public.profiles add constraint profiles_retention_days_check
+  check (retention_days is null or retention_days in (7, 14, 30, 90, 180, 365));
 
 create unique index if not exists profiles_username_lower on public.profiles (lower(username));
 
