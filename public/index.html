@@ -1486,43 +1486,6 @@
       border-top: 1px solid var(--line);
     }
 
-    .push-ask {
-      position: fixed;
-      z-index: 70;
-      left: 50%;
-      bottom: calc(84px + env(safe-area-inset-bottom));
-      transform: translateX(-50%);
-      width: min(420px, calc(100vw - 24px));
-      padding: 16px 16px 14px;
-      border-radius: 18px;
-      background: var(--panel);
-      color: var(--ink);
-      box-shadow: 0 16px 40px rgba(8, 12, 24, .28);
-    }
-
-    .push-ask strong {
-      display: block;
-      font-size: 1rem;
-    }
-
-    .push-ask p {
-      margin: 6px 0 14px;
-      color: var(--muted);
-      font-size: .9rem;
-      line-height: 1.4;
-    }
-
-    .push-ask div {
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-    }
-
-    #pushLater {
-      background: transparent;
-      color: var(--muted);
-    }
-
     #installChoicesLogin[hidden] {
       display: none;
     }
@@ -2074,9 +2037,9 @@
       <button type="button" id="avatarBtn" aria-label="Trocar foto de perfil">
         <span class="avatar" id="avatarFace">?</span>
       </button>
-      <input id="avatarInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" tabindex="-1" aria-hidden="true">
+      <input id="avatarInput" type="file" accept="image/*" tabindex="-1" aria-hidden="true">
       <h2 id="profileName">Seu perfil</h2>
-      <p>Toque na foto para trocar. Ela aparece para os amigos.</p>
+      <p id="profileHint">Toque na foto para trocar. Ela aparece para os amigos.</p>
     </div>
     <div class="theme-switch" role="group" aria-label="Aparência">
       <button type="button" id="themeLight" aria-pressed="false">Claro</button>
@@ -2099,14 +2062,6 @@
   <div id="contactMenu" hidden role="menu">
     <button type="button" id="clearChat" role="menuitem">Apagar conversa</button>
   </div>
-  <div id="pushAsk" class="push-ask" hidden role="dialog" aria-labelledby="pushAskTitle">
-    <strong id="pushAskTitle">Avisos</strong>
-    <p id="pushAskText">Permita os avisos para saber quando chegar uma mensagem.</p>
-    <div>
-      <button type="button" id="pushLater">Agora não</button>
-      <button type="button" id="pushAllow">Permitir</button>
-    </div>
-  </div>
   <div id="viewer" hidden>
     <button type="button" id="viewerClose">Fechar</button>
     <img id="viewerImg" alt="Foto" draggable="false">
@@ -2118,7 +2073,7 @@
   const $ = (id) => document.getElementById(id);
   const loginEl = $('login'), chatEl = $('chat'), box = $('messages'), statusEl = $('status');
   const sb = supabase.createClient(INTERWEB_CONFIG.url, INTERWEB_CONFIG.anonKey);
-    let ws, myName = '', myId = '', myAvatar = '', retry = 0, signup = false, active = false, timer, currentId = '', currentKind = 'direct';
+    let ws, myName = '', myId = '', myAvatar = '', avatarDirty = false, retry = 0, signup = false, active = false, timer, currentId = '', currentKind = 'direct';
     let groups = [];
     let blocked = [];
     let findHits = [];
@@ -2233,12 +2188,11 @@
       notices.length = 0;
       bellReady = false;
       myAvatar = '';
+      avatarDirty = false;
       peopleStamp = '';
     await sb.auth.signOut();
       if (ws) ws.close();
       chatEl.classList.remove('on', 'thread', 'profile', 'settings');
-      $('pushAsk').hidden = true;
-      pushAsked = false;
     loginEl.style.display = '';
     $('passInput').value = '';
   }
@@ -3234,6 +3188,12 @@
       paintTheme();
     }
 
+    function profileNote(text) {
+      const note = $('profileHint');
+      if (!note) return;
+      note.textContent = text || 'Toque na foto para trocar. Ela aparece para os amigos.';
+    }
+
     function showProfile(on) {
       if (on) {
         chatEl.classList.remove('settings');
@@ -3247,30 +3207,70 @@
     }
 
     async function shrinkAvatar(file) {
-      if (file.type === 'image/heic' || file.type === 'image/heif' || /\.heic$/i.test(file.name || '')) {
-        throw new Error('heic');
-      }
       const bitmap = await createImageBitmap(file);
-      const size = 160;
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext('2d');
-      const scale = Math.max(size / bitmap.width, size / bitmap.height);
-      const width = bitmap.width * scale;
-      const height = bitmap.height * scale;
-      ctx.drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
-      bitmap.close();
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.72));
-      if (!blob) throw new Error('foto');
-      const data = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('foto'));
-        reader.readAsDataURL(blob);
+      const paint = (size, quality) => new Promise((resolve, reject) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const scale = Math.max(size / bitmap.width, size / bitmap.height);
+        const width = bitmap.width * scale;
+        const height = bitmap.height * scale;
+        ctx.drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
+        canvas.toBlob((blob) => {
+          if (!blob) {
+            reject(new Error('foto'));
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('foto'));
+          reader.readAsDataURL(blob);
+        }, 'image/jpeg', quality);
       });
-      if (!data.startsWith('data:image/jpeg;base64,') || data.length > 28000) throw new Error('grande');
+      let size = 160;
+      let quality = 0.72;
+      let data = '';
+      try {
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          data = await paint(size, quality);
+          if (data.startsWith('data:image/jpeg;base64,') && data.length <= 24000) break;
+          if (quality > 0.46) quality = Math.round((quality - 0.12) * 100) / 100;
+          else size = Math.max(64, Math.round(size * 0.8));
+        }
+      } finally {
+        bitmap.close();
+      }
+      if (!data.startsWith('data:image/jpeg;base64,') || data.length > 24000) throw new Error('grande');
       return data;
+    }
+
+    async function storeAvatar(photo) {
+      if (!myId) {
+        const { data } = await sb.auth.getSession();
+        myId = data.session && data.session.user ? data.session.user.id : '';
+      }
+      if (!myId) {
+        profileNote('Espere a conta conectar e escolha a foto de novo.');
+        return;
+      }
+      const previous = myAvatar;
+      myAvatar = photo;
+      paintProfile();
+      const { data, error } = await sb.from('profiles').update({ avatar: photo || null }).eq('id', myId).select('id');
+      if (error || !data || !data.length) {
+        myAvatar = previous;
+        paintProfile();
+        profileNote('Não foi possível guardar a foto. Tente de novo.');
+        return;
+      }
+      avatarDirty = false;
+      profileNote('');
+      try {
+        if (photo) localStorage.setItem(`iw-avatar:${myId}`, photo);
+        else localStorage.removeItem(`iw-avatar:${myId}`);
+      } catch { /* a foto segue na conta */ }
+      send({ type: 'avatar', avatar: photo });
     }
 
     function showSettings(on) {
@@ -3294,7 +3294,6 @@
     }
 
     let installEvent = null;
-    let pushAsked = false;
     const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
     function syncInstall() {
@@ -3331,31 +3330,6 @@
       btn.setAttribute('aria-expanded', show ? 'true' : 'false');
     }
 
-    function askNotifications() {
-      if (pushAsked || !('Notification' in window) || Notification.permission === 'granted') return;
-      pushAsked = true;
-      const allow = $('pushAllow');
-      const later = $('pushLater');
-      if (Notification.permission === 'denied') {
-        $('pushAskText').textContent = 'Os avisos estão bloqueados. Ative as notificações do interweb nas configurações do navegador.';
-        allow.hidden = true;
-        later.textContent = 'Entendi';
-      } else if (ios() && !standalone()) {
-        $('pushAskText').textContent = 'Para receber avisos, coloque o interweb na Tela de Início e abra pelo ícone. A permissão só aparece depois disso.';
-        allow.hidden = false;
-        allow.textContent = 'Ver como instalar';
-        allow.dataset.mode = 'install';
-        later.textContent = 'Agora não';
-      } else {
-        $('pushAskText').textContent = 'Permita os avisos para saber quando chegar uma mensagem.';
-        allow.hidden = false;
-        allow.textContent = 'Permitir';
-        allow.dataset.mode = 'ask';
-        later.textContent = 'Agora não';
-      }
-      $('pushAsk').hidden = false;
-    }
-
     window.addEventListener('beforeinstallprompt', (event) => {
       event.preventDefault();
       installEvent = event;
@@ -3377,20 +3351,12 @@
     $('themeLight').onclick = () => chooseTheme('light');
     $('themeDark').onclick = () => chooseTheme('dark');
     $('avatarBtn').onclick = () => $('avatarInput').click();
-    $('avatarClear').onclick = () => {
-      myAvatar = '';
-      paintProfile();
-      send({ type: 'avatar', avatar: '' });
-    };
+    $('avatarClear').onclick = () => { storeAvatar(''); };
     $('avatarInput').onchange = () => {
       const file = $('avatarInput').files && $('avatarInput').files[0];
       $('avatarInput').value = '';
       if (!file) return;
-      shrinkAvatar(file).then((photo) => {
-        myAvatar = photo;
-        paintProfile();
-        send({ type: 'avatar', avatar: photo });
-      }).catch(() => hint('Não foi possível usar esta foto. Escolha um JPG ou PNG menor.'));
+      shrinkAvatar(file).then((photo) => storeAvatar(photo)).catch(() => profileNote('Não foi possível usar esta foto. Escolha uma imagem JPG ou PNG.'));
     };
     $('bell').onclick = () => {
       const open = $('bellPanel').hidden;
@@ -3463,28 +3429,6 @@
     if ($('installLogin')) $('installLogin').onclick = () => installApp();
     $('installOpen').onclick = () => toggleChoices('installChoices', 'installOpen');
     if ($('installOpenLogin')) $('installOpenLogin').onclick = () => toggleChoices('installChoicesLogin', 'installOpenLogin');
-    $('pushLater').onclick = () => { $('pushAsk').hidden = true; };
-    $('pushAllow').onclick = async () => {
-      if ($('pushAllow').dataset.mode === 'install') {
-        $('pushAsk').hidden = true;
-        showSettings(true);
-        const box = $('installChoices');
-        box.hidden = false;
-        $('installOpen').setAttribute('aria-expanded', 'true');
-        showIosInstall();
-        return;
-      }
-      let result = 'default';
-      try { result = await Notification.requestPermission(); } catch { result = 'default'; }
-      $('pushAsk').hidden = true;
-      syncNotifyButton();
-      if (result === 'granted') {
-        const saved = await subscribePush();
-        if (chatEl.classList.contains('settings')) settingsNote(saved === 'saved' ? '' : pushNote(saved));
-      } else if (result === 'denied') {
-        settingsNote('Os avisos estão bloqueados nas configurações do navegador.');
-      }
-    };
     const showIosInstall = () => {
       const steps = 'No Safari, toque em Compartilhar, o quadrado com a seta para cima. Depois toque em Adicionar à Tela de Início e confirme em Adicionar. O iPhone não instala um arquivo baixado do site.';
       const note = $('iosSteps');
@@ -4872,7 +4816,6 @@
       fitScreen();
       syncNotifyButton();
       prepareNotifications();
-      askNotifications();
     connect();
     }
 
@@ -4892,6 +4835,7 @@
           : ((last ? last.time : 0) || (prior && prior.previewAt) || 0);
         return {
           ...friend,
+          avatar: typeof friend.avatar === 'string' ? friend.avatar : ((prior && prior.avatar) || ''),
           preview,
           previewAt,
           previewReady: previewReady || !!preview || !!(prior && prior.previewReady),
@@ -5016,7 +4960,14 @@
         } else if (m.type === 'welcome') {
           myName = m.name;
           myId = m.id;
-          myAvatar = typeof m.avatar === 'string' ? m.avatar : '';
+          if (!avatarDirty) {
+            if (typeof m.avatar === 'string' && m.avatar) {
+              myAvatar = m.avatar;
+              try { localStorage.setItem(`iw-avatar:${myId}`, myAvatar); } catch { /* a foto segue nesta sessão */ }
+            } else if (!myAvatar) {
+              try { myAvatar = localStorage.getItem(`iw-avatar:${myId}`) || ''; } catch { /* sem foto guardada neste aparelho */ }
+            }
+          }
           paintProfile();
           restoreThreads();
           if (!friends.length && !groups.length) restorePeople();
@@ -5125,8 +5076,16 @@
         } else if (m.type === 'message_hidden') {
           forgetMessage(m.id);
         } else if (m.type === 'avatar') {
-          myAvatar = typeof m.avatar === 'string' ? m.avatar : '';
+          if (typeof m.avatar === 'string' && (m.avatar || !myAvatar)) {
+            avatarDirty = false;
+            myAvatar = m.avatar;
+            try {
+              if (myAvatar) localStorage.setItem(`iw-avatar:${myId}`, myAvatar);
+              else localStorage.removeItem(`iw-avatar:${myId}`);
+            } catch { /* a foto segue na conta */ }
+          }
           paintProfile();
+          renderPeople();
         } else if (m.type === 'notice') {
           hint(m.text);
           if (currentId) {

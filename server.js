@@ -179,16 +179,18 @@ async function saveAvatar(user, data) {
     return;
   }
   const { error } = await user.db.from('profiles').update({ avatar: photo || null }).eq('id', user.id);
-  if (error) {
-    if (missingColumn(error)) {
-      sendTo(user.id, { type: 'notice', text: 'Para a foto de perfil, rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
-      return;
-    }
-    throw error;
+  if (error && missingColumn(error)) {
+    sendTo(user.id, { type: 'notice', text: 'Para a foto de perfil, rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
+    return;
   }
+  if (error && !/jwt/i.test(`${error.code || ''} ${error.message || ''}`)) throw error;
   user.avatar = photo;
   sendTo(user.id, { type: 'avatar', avatar: photo });
-  await refreshFriends(user);
+  try {
+    await refreshFriends(user);
+  } catch (err) {
+    console.error('avatar', err?.message || err);
+  }
 }
 
 async function savePublicKey(ws, user, key) {
