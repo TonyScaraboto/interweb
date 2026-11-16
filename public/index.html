@@ -16,10 +16,13 @@
         return key.indexOf('sb-') === 0 && key.slice(-11) === '-auth-token' && (localStorage.getItem(key) || '').indexOf('access_token') !== -1;
       });
       if (saved) document.documentElement.classList.add('restoring');
+      var theme = localStorage.getItem('iw-theme');
+      if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
     } catch (e) {}
   </script>
 <style>
   :root {
+      color-scheme: light;
       --bg: #eef2f8;
     --panel: #ffffff;
       --ink: #172033;
@@ -33,7 +36,8 @@
   }
 
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
       --bg: #0d1326;
       --panel: #151d36;
       --ink: #e6ebf8;
@@ -43,6 +47,18 @@
       --accent-ink: #0d1326;
       --mine: #22305e;
     }
+  }
+
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0d1326;
+    --panel: #151d36;
+    --ink: #e6ebf8;
+    --muted: #8d9abb;
+    --line: #27345a;
+    --accent: #6d8bff;
+    --accent-ink: #0d1326;
+    --mine: #22305e;
   }
 
     * {
@@ -247,7 +263,7 @@
       border: 1px solid var(--line);
       border-radius: 24px;
       box-shadow: var(--shadow);
-      overflow: hidden;
+      overflow: visible;
       grid-template-columns: 320px 1fr;
       grid-template-rows: auto minmax(0, 1fr) auto;
     }
@@ -298,7 +314,7 @@
       align-self: flex-start;
       background: var(--bg);
       padding: 8px 12px;
-      border-radius: 6px 18px 18px 18px;
+      border-radius: 22px 22px 22px 8px;
       overflow-wrap: anywhere;
       -webkit-touch-callout: none;
     }
@@ -331,7 +347,7 @@
     .msg.me {
       align-self: flex-end;
       background: var(--mine);
-      border-radius: 18px 6px 18px 18px;
+      border-radius: 22px 22px 8px 22px;
     }
 
     .msg .who {
@@ -566,6 +582,7 @@
     #searchForm input {
       flex: 1;
       min-width: 0;
+      border-radius: 999px;
     }
 
     #searchForm button,
@@ -579,6 +596,11 @@
       align-items: center;
       gap: 8px;
       padding: 4px 16px;
+    }
+
+    .person .avatar {
+      width: 40px;
+      height: 40px;
     }
 
     .who {
@@ -612,15 +634,15 @@
     }
 
     .contact {
-      width: 100%;
+      width: calc(100% - 16px);
       display: flex;
       align-items: center;
       gap: 12px;
-      min-height: 68px;
-      padding: 10px 16px;
+      min-height: 72px;
+      margin: 2px 8px;
+      padding: 10px 12px;
       border: 0;
-      border-radius: 0;
-      border-bottom: 1px solid var(--line);
+      border-radius: 18px;
       background: transparent;
       color: var(--ink);
       font-weight: 400;
@@ -632,8 +654,8 @@
     }
 
     .avatar {
-      width: 44px;
-      height: 44px;
+      width: 48px;
+      height: 48px;
       flex: none;
       display: grid;
       place-items: center;
@@ -642,10 +664,18 @@
       color: var(--accent);
       font-weight: 700;
       text-transform: uppercase;
+      overflow: hidden;
+    }
+
+    .avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 50%;
     }
 
     .avatar.on {
-      box-shadow: inset 0 0 0 2px #1fa971;
+      box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
     }
 
     .contact-main {
@@ -1255,14 +1285,20 @@
       grid-column: 1 / -1;
       grid-row: 2 / span 2;
       flex-direction: column;
-      gap: 10px;
-      padding: 8px 16px 24px;
+      gap: 18px;
+      padding: 8px 16px 28px;
       background: var(--bg);
       overflow-y: auto;
     }
 
     #chat.settings #settings {
       display: flex;
+      align-items: center;
+    }
+
+    .settings-bar,
+    .settings-group {
+      width: min(560px, 100%);
     }
 
     #chat.settings aside,
@@ -1277,15 +1313,34 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      margin: 4px 0 8px;
+      margin: 0;
     }
 
     .settings-bar h2 {
       margin: 0;
-      font-size: 1.15rem;
-      letter-spacing: 0;
+      font-size: 1.25rem;
+      letter-spacing: -0.3px;
       text-transform: none;
       color: var(--ink);
+    }
+
+    #settingsBack {
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+    }
+
+    .settings-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      border-radius: 22px;
+      background: var(--panel);
+      overflow: hidden;
     }
 
     .setting {
@@ -1293,14 +1348,37 @@
       display: flex;
       align-items: center;
       gap: 14px;
-      min-height: 76px;
+      min-height: 68px;
       padding: 14px 16px;
       border-radius: 16px;
       background: var(--panel);
       color: var(--ink);
       text-align: left;
       font-weight: 400;
+    }
+
+    .settings-group .setting,
+    .settings-group > button.setting {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-height: 68px;
+      margin: 0;
+      padding: 12px 14px;
+      border: 0;
+      border-radius: 0;
+      border-bottom: 1px solid var(--line);
+      background: transparent;
+      box-shadow: none;
+      color: var(--ink);
+      text-align: left;
+      font-weight: 400;
       text-decoration: none;
+    }
+
+    .settings-group .setting:last-child {
+      border-bottom: 0;
     }
 
     .setting strong {
@@ -1312,14 +1390,14 @@
       display: block;
       margin-top: 3px;
       color: var(--muted);
-      font-size: .84rem;
+      font-size: .82rem;
       font-weight: 400;
       line-height: 1.35;
     }
 
     .setting-icon {
-      width: 42px;
-      height: 42px;
+      width: 40px;
+      height: 40px;
       flex: none;
       display: grid;
       place-items: center;
@@ -1328,46 +1406,360 @@
       color: var(--accent);
     }
 
+    #notify {
+      border-bottom: 0;
+    }
+
     #notify.on .setting-icon {
       background: var(--accent);
       color: var(--accent-ink);
     }
 
-    .retention {
-      flex-wrap: wrap;
-    }
-
-    .retention span:nth-child(2) {
+    .settings-group .setting > span:last-child {
       flex: 1;
       min-width: 0;
     }
 
+    .retention-card {
+      gap: 12px;
+      padding: 18px 18px 16px;
+    }
+
+    .retention-copy strong {
+      display: block;
+      font-size: 1.05rem;
+      font-weight: 650;
+      letter-spacing: -0.2px;
+    }
+
+    .retention-copy small {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: .86rem;
+      font-weight: 400;
+      line-height: 1.4;
+    }
+
     #retention {
-      flex: 1 0 calc(100% - 56px);
+      width: 100%;
       max-width: none;
-      margin-left: 56px;
-      border: 0;
-      border-radius: 999px;
-      background: var(--bg);
+      min-height: 44px;
+      margin: 0;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--panel);
       color: var(--ink);
       font: inherit;
+      font-size: .95rem;
+      font-weight: 500;
+      padding: 0 12px;
+    }
+
+    #retention option {
+      background: #ffffff;
+      color: #172033;
+    }
+
+    html[data-theme="dark"] #retention option {
+      background: #151d36;
+      color: #e6ebf8;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) #retention option {
+        background: #151d36;
+        color: #e6ebf8;
+      }
+    }
+
+    #installChoices[hidden] {
+      display: none;
+    }
+
+    #installOpen {
+      border-bottom: 0;
+    }
+
+    #installChoices .setting {
+      border-bottom: 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .push-ask {
+      position: fixed;
+      z-index: 70;
+      left: 50%;
+      bottom: calc(84px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      width: min(420px, calc(100vw - 24px));
+      padding: 16px 16px 14px;
+      border-radius: 18px;
+      background: var(--panel);
+      color: var(--ink);
+      box-shadow: 0 16px 40px rgba(8, 12, 24, .28);
+    }
+
+    .push-ask strong {
+      display: block;
+      font-size: 1rem;
+    }
+
+    .push-ask p {
+      margin: 6px 0 14px;
+      color: var(--muted);
       font-size: .9rem;
-      font-weight: 700;
-      padding: 10px 12px;
+      line-height: 1.4;
+    }
+
+    .push-ask div {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    #pushLater {
+      background: transparent;
+      color: var(--muted);
+    }
+
+    #installChoicesLogin[hidden] {
+      display: none;
+    }
+
+    #installChoicesLogin {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
 
     .settings-note {
-      margin: 4px 0 0;
-      padding: 14px 16px;
-      border-radius: 16px;
-      background: var(--panel);
-      color: var(--ink);
-      font-size: .92rem;
-      line-height: 1.45;
+      margin: 0;
+      padding: 0 16px 14px 68px;
+      background: transparent;
+      color: var(--muted);
+      font-size: .82rem;
+      line-height: 1.4;
     }
 
     .settings-note[hidden] {
       display: none;
+    }
+
+    .bell-wrap {
+      position: relative;
+    }
+
+    #bell,
+    #tabChats,
+    #tabProfile,
+    #avatarBtn,
+    #avatarClear,
+    .theme-switch button {
+      background: transparent;
+      color: var(--ink);
+    }
+
+    #bell {
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      position: relative;
+    }
+
+    #bell[aria-expanded=true],
+    #tabChats[aria-selected=true],
+    #tabProfile[aria-selected=true] {
+      color: var(--accent);
+    }
+
+    #bellCount {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #d93025;
+      color: #fff;
+      font-size: .65rem;
+      font-weight: 700;
+      line-height: 16px;
+    }
+
+    #bellPanel {
+      position: fixed;
+      top: 72px;
+      right: max(12px, env(safe-area-inset-right));
+      z-index: 50;
+      width: min(340px, calc(100vw - 24px));
+      max-height: min(420px, 70vh);
+      overflow: auto;
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+    }
+
+    #bellPanel[hidden] {
+      display: none;
+    }
+
+    .bell-empty {
+      margin: 12px;
+      color: var(--muted);
+      font-size: .9rem;
+    }
+
+    .bell-item {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: transparent;
+      color: var(--ink);
+      text-align: left;
+      font-weight: 400;
+    }
+
+    .bell-item strong {
+      font-size: .95rem;
+    }
+
+    .bell-item span {
+      color: var(--muted);
+      font-size: .82rem;
+      font-weight: 400;
+    }
+
+    .bell-item.fresh {
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+    }
+
+    #appNav {
+      grid-column: 1 / -1;
+      grid-row: 4;
+      display: flex;
+      gap: 8px;
+      padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+      background: var(--panel);
+    }
+
+    #appNav button {
+      flex: 1;
+      min-height: 44px;
+      border-radius: 999px;
+    }
+
+    #profile {
+      display: none;
+      grid-column: 1 / -1;
+      grid-row: 2 / span 2;
+      flex-direction: column;
+      gap: 14px;
+      padding: 20px 16px 28px;
+      background: var(--bg);
+      overflow-y: auto;
+    }
+
+    #chat.profile #profile {
+      display: flex;
+    }
+
+    #chat.profile aside,
+    #chat.profile #messages,
+    #chat.profile #msgForm,
+    #chat.thread.profile #messages,
+    #chat.thread.profile #msgForm {
+      display: none;
+    }
+
+    .profile-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 28px 16px 20px;
+      border-radius: 28px;
+      background: var(--panel);
+      text-align: center;
+    }
+
+    .profile-card h2 {
+      margin: 8px 0 0;
+      font-size: 1.4rem;
+      letter-spacing: -0.4px;
+    }
+
+    .profile-card p {
+      margin: 0;
+      color: var(--muted);
+    }
+
+    #avatarBtn {
+      width: 112px;
+      height: 112px;
+      padding: 0;
+      border-radius: 50%;
+      overflow: hidden;
+    }
+
+    #avatarBtn .avatar {
+      width: 112px;
+      height: 112px;
+      font-size: 2.4rem;
+    }
+
+    #avatarInput {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+    }
+
+    .theme-switch {
+      display: flex;
+      gap: 8px;
+      padding: 6px;
+      border-radius: 999px;
+      background: var(--panel);
+    }
+
+    .theme-switch button {
+      flex: 1;
+      min-height: 44px;
+      border-radius: 999px;
+    }
+
+    .theme-switch button[aria-pressed=true] {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    #avatarClear,
+    #profileSettings,
+    #profileLogout {
+      width: 100%;
+      min-height: 52px;
+      border-radius: 16px;
+      background: var(--panel);
+      color: var(--ink);
+    }
+
+    #profileLogout {
+      color: #d93025;
     }
 
     @media (max-width: 760px) {
@@ -1450,7 +1842,12 @@
 
       #chat.thread #status,
       #chat.thread #settingsBtn,
+      #chat.thread #bell,
       #chat.thread #logout {
+        display: none;
+      }
+
+      #chat.thread:not(.profile) #appNav {
         display: none;
       }
 
@@ -1477,10 +1874,16 @@
         padding-bottom: calc(12px + env(safe-area-inset-bottom));
       }
 
-      header #logout,
-      #settingsBack {
+      header #logout {
         min-height: 44px;
         padding: 8px 12px;
+      }
+
+      #settingsBack {
+        width: 44px;
+        height: 44px;
+        min-height: 44px;
+        padding: 0;
       }
 
       #settingsBtn {
@@ -1541,13 +1944,18 @@
     <p id="authMsg" role="alert"></p>
   </form>
   <div class="downloads">
-    <button type="button" class="setting" id="getAndroid">
-      <span><strong>Android</strong><small>Instalar pelo Chrome, no menu do navegador.</small></span>
+    <button type="button" class="setting" id="installOpenLogin" aria-expanded="false" aria-controls="installChoicesLogin">
+      <span><strong>Instalar</strong><small>iPhone ou tela de início.</small></span>
     </button>
-    <button type="button" class="setting" id="getIos">
-      <span><strong>iPhone</strong><small>Toque para ver como instalar no Safari.</small></span>
-    </button>
-    <p id="iosSteps" hidden>No Safari, toque em Compartilhar, o quadrado com a seta para cima. Depois toque em Adicionar à Tela de Início e confirme em Adicionar. O iPhone não instala um arquivo baixado do site.</p>
+    <div id="installChoicesLogin" hidden>
+      <button type="button" class="setting" id="installLogin">
+        <span><strong>Tela de início</strong><small id="installLoginText">Instalar ou adicionar à tela de início.</small></span>
+      </button>
+      <button type="button" class="setting" id="getIos">
+        <span><strong>iPhone</strong><small>Toque para ver como instalar no Safari.</small></span>
+      </button>
+      <p id="iosSteps" hidden>No Safari, toque em Compartilhar, o quadrado com a seta para cima. Depois toque em Adicionar à Tela de Início e confirme em Adicionar. O iPhone não instala um arquivo baixado do site.</p>
+    </div>
   </div>
 </main>
 
@@ -1557,7 +1965,7 @@
     <span class="logo">inter<b>web</b></span>
       <span id="peer">Escolha um amigo</span>
       <button type="button" id="leaveGroup" hidden>Sair do grupo</button>
-      <span class="right"><span id="status">conectando…</span><button type="button" id="threadMenuBtn" hidden aria-label="Opções da conversa" aria-expanded="false" aria-controls="threadMenu"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button><div id="threadMenu" hidden role="menu"><button type="button" role="menuitem" id="menuMedia">Ver mídias</button><button type="button" role="menuitem" id="menuFind">Buscar na conversa</button><button type="button" role="menuitem" id="menuBlock" class="danger">Bloquear</button></div><button type="button" id="settingsBtn" aria-label="Configurações" aria-expanded="false" aria-controls="settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.43 7.43 0 0 0 .05-.94 7.43 7.43 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.28 7.28 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54a7.28 7.28 0 0 0-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.43 7.43 0 0 0-.05.94 7.43 7.43 0 0 0 .05.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.39 1.05.71 1.63.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.58-.23 1.13-.55 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 15.5 12 3.5 3.5 0 0 1 12 15.5z"/></svg></button><button type="button" id="logout">Sair</button></span>
+      <span class="right"><span id="status">conectando…</span><button type="button" id="threadMenuBtn" hidden aria-label="Opções da conversa" aria-expanded="false" aria-controls="threadMenu"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button><div id="threadMenu" hidden role="menu"><button type="button" role="menuitem" id="menuMedia">Ver mídias</button><button type="button" role="menuitem" id="menuFind">Buscar na conversa</button><button type="button" role="menuitem" id="menuBlock" class="danger">Bloquear</button></div><button type="button" id="settingsBtn" aria-label="Configurações" aria-expanded="false" aria-controls="settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.43 7.43 0 0 0 .05-.94 7.43 7.43 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.28 7.28 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54a7.28 7.28 0 0 0-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.43 7.43 0 0 0-.05.94 7.43 7.43 0 0 0 .05.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.39 1.05.71 1.63.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.58-.23 1.13-.55 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 15.5 12 3.5 3.5 0 0 1 12 15.5z"/></svg></button><button type="button" id="logout">Sair</button><span class="bell-wrap"><button type="button" id="bell" aria-label="Notificações" aria-expanded="false" aria-controls="bellPanel"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M6 9.5a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10 19a2 2 0 0 0 4 0"/></svg><span id="bellCount" hidden>0</span></button><div id="bellPanel" hidden><p id="bellEmpty" class="bell-empty">Nenhuma notificação agora.</p><div id="bellList"></div></div></span></span>
       <form id="findBar" hidden>
         <input id="findInput" maxlength="40" placeholder="Buscar nesta conversa" enterkeyhint="search" autocomplete="off">
         <span id="findCount"></span>
@@ -1578,24 +1986,21 @@
     </section>
     <section id="settings" aria-label="Configurações">
       <div class="settings-bar">
-        <button type="button" id="settingsBack">Voltar</button>
+        <button type="button" id="settingsBack" aria-label="Voltar"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
         <h2>Configurações</h2>
       </div>
-      <button type="button" class="setting" id="notify" aria-label="Ativar avisos de mensagem" aria-pressed="false">
-        <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5-6.71V4a2 2 0 1 0-4 0v.29A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z"/></svg></span>
-        <span><strong>Avisos</strong><small id="notifyText">Toque para permitir avisos de mensagem.</small></span>
-      </button>
-      <button type="button" class="setting" id="getAndroidApp">
-        <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
-        <span><strong>Android</strong><small id="androidAppText">Instalar pelo Chrome, no menu do navegador.</small></span>
-      </button>
-      <button type="button" class="setting" id="getIosApp">
-        <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
-        <span><strong>iPhone</strong><small id="iosAppText">Toque para ver como instalar.</small></span>
-      </button>
-      <label class="setting retention" for="retention">
-        <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 8v5l3 2"/></svg></span>
-        <span><strong>Exclusão programada</strong><small id="retentionText">As conversas ficam guardadas até alguém apagar.</small></span>
+      <div class="settings-group">
+        <button type="button" class="setting" id="notify" aria-label="Ativar avisos de mensagem" aria-pressed="false">
+          <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5-6.71V4a2 2 0 1 0-4 0v.29A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z"/></svg></span>
+          <span><strong>Avisos</strong><small id="notifyText">Toque para permitir avisos de mensagem.</small></span>
+        </button>
+        <p id="settingsNote" class="settings-note" hidden></p>
+      </div>
+      <div class="settings-group retention-card">
+        <div class="retention-copy">
+          <strong>Exclusão programada</strong>
+          <small id="retentionText">As conversas ficam guardadas até alguém apagar.</small>
+        </div>
         <select id="retention" aria-label="Prazo da exclusão programada">
           <option value="0">Não</option>
           <option value="7">1 semana</option>
@@ -1605,12 +2010,23 @@
           <option value="180">6 meses</option>
           <option value="365">12 meses</option>
         </select>
-      </label>
-      <button type="button" class="setting" id="installBtn">
-        <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
-        <span><strong>Tela de início</strong><small id="installText">Adicione o interweb à tela de início do aparelho.</small></span>
-      </button>
-      <p id="settingsNote" class="settings-note" hidden></p>
+      </div>
+      <div class="settings-group">
+        <button type="button" class="setting" id="installOpen" aria-expanded="false" aria-controls="installChoices">
+          <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h1zM5 19h14v2H5v-2z"/></svg></span>
+          <span><strong>Instalar</strong><small id="installOpenText">iPhone ou tela de início.</small></span>
+        </button>
+        <div id="installChoices" hidden>
+          <button type="button" class="setting" id="installBtn">
+            <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><rect x="4" y="3" width="16" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M8 20h8"/></svg></span>
+            <span><strong>Tela de início</strong><small id="installText">Instalar ou adicionar à tela de início.</small></span>
+          </button>
+          <button type="button" class="setting" id="getIosApp">
+            <span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M16.4 12.7c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.2-2.8.9-3.5.9s-1.8-.8-3-.8c-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.3 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7 2-.1 2.9-2.2c.7-1 1.2-2.1 1.5-3.2-3.9-1.5-3.8-5.5-3.8-5.3zM14.8 6.2c.6-.8 1.1-1.9.9-3-1 .1-2.1.6-2.8 1.4-.6.7-1.2 1.8-.9 2.9 1 .1 2-.5 2.8-1.3z"/></svg></span>
+            <span><strong>iPhone</strong><small id="iosAppText">Toque para ver como instalar.</small></span>
+          </button>
+        </div>
+      </div>
     </section>
   <aside>
       <form id="searchForm">
@@ -1653,6 +2069,27 @@
       <button type="button" class="tool" id="mic" disabled aria-label="Gravar áudio"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></button>
       <button type="submit" id="sendBtn" disabled>Enviar</button>
   </form>
+  <section id="profile" aria-label="Perfil">
+    <div class="profile-card">
+      <button type="button" id="avatarBtn" aria-label="Trocar foto de perfil">
+        <span class="avatar" id="avatarFace">?</span>
+      </button>
+      <input id="avatarInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" tabindex="-1" aria-hidden="true">
+      <h2 id="profileName">Seu perfil</h2>
+      <p>Toque na foto para trocar. Ela aparece para os amigos.</p>
+    </div>
+    <div class="theme-switch" role="group" aria-label="Aparência">
+      <button type="button" id="themeLight" aria-pressed="false">Claro</button>
+      <button type="button" id="themeDark" aria-pressed="false">Escuro</button>
+    </div>
+    <button type="button" id="avatarClear">Remover foto</button>
+    <button type="button" id="profileSettings">Configurações</button>
+    <button type="button" id="profileLogout">Sair</button>
+  </section>
+  <nav id="appNav" aria-label="Seções">
+    <button type="button" id="tabChats" aria-selected="true">Conversas</button>
+    <button type="button" id="tabProfile" aria-selected="false">Perfil</button>
+  </nav>
 </section>
 
   <div id="msgMenu" hidden role="menu">
@@ -1661,6 +2098,14 @@
   </div>
   <div id="contactMenu" hidden role="menu">
     <button type="button" id="clearChat" role="menuitem">Apagar conversa</button>
+  </div>
+  <div id="pushAsk" class="push-ask" hidden role="dialog" aria-labelledby="pushAskTitle">
+    <strong id="pushAskTitle">Avisos</strong>
+    <p id="pushAskText">Permita os avisos para saber quando chegar uma mensagem.</p>
+    <div>
+      <button type="button" id="pushLater">Agora não</button>
+      <button type="button" id="pushAllow">Permitir</button>
+    </div>
   </div>
   <div id="viewer" hidden>
     <button type="button" id="viewerClose">Fechar</button>
@@ -1673,7 +2118,7 @@
   const $ = (id) => document.getElementById(id);
   const loginEl = $('login'), chatEl = $('chat'), box = $('messages'), statusEl = $('status');
   const sb = supabase.createClient(INTERWEB_CONFIG.url, INTERWEB_CONFIG.anonKey);
-    let ws, myName = '', myId = '', retry = 0, signup = false, active = false, timer, currentId = '', currentKind = 'direct';
+    let ws, myName = '', myId = '', myAvatar = '', retry = 0, signup = false, active = false, timer, currentId = '', currentKind = 'direct';
     let groups = [];
     let blocked = [];
     let findHits = [];
@@ -1697,6 +2142,8 @@
     let persistTimer = 0;
     let lastSend = 0;
     let pumping = false;
+    const notices = [];
+    let bellReady = false;
     const outbox = [];
     let pushRegistration = null;
     let pushWait = null;
@@ -1783,16 +2230,35 @@
       incoming = [];
       outgoing = [];
       blocked = [];
+      notices.length = 0;
+      bellReady = false;
+      myAvatar = '';
       peopleStamp = '';
     await sb.auth.signOut();
       if (ws) ws.close();
-      chatEl.classList.remove('on', 'thread');
+      chatEl.classList.remove('on', 'thread', 'profile', 'settings');
+      $('pushAsk').hidden = true;
+      pushAsked = false;
     loginEl.style.display = '';
     $('passInput').value = '';
   }
   $('logout').onclick = logout;
 
   /* ---------- Chat ---------- */
+    function fillAvatar(node, person, onlineNow) {
+      node.className = 'avatar' + (onlineNow ? ' on' : '');
+      node.replaceChildren();
+      const photo = typeof person.avatar === 'string' && person.avatar.startsWith('data:image/jpeg;base64,') ? person.avatar : '';
+      if (photo) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = photo;
+        node.appendChild(img);
+        return;
+      }
+      node.textContent = (person.username || person.name || '?').slice(0, 1).toUpperCase();
+    }
+
     function contactRow(person) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1800,8 +2266,7 @@
       btn.dataset.name = person.username || '';
       btn.className = 'contact' + (person.id === currentId && currentKind !== 'group' ? ' active' : '');
       const avatar = document.createElement('span');
-      avatar.className = 'avatar' + (online.includes(person.id) ? ' on' : '');
-      avatar.textContent = (person.username || '?').slice(0, 1);
+      fillAvatar(avatar, person, online.includes(person.id));
       const main = document.createElement('span');
       main.className = 'contact-main';
       const name = document.createElement('span');
@@ -1831,6 +2296,8 @@
     function personRow(person, actionLabel, action) {
       const row = document.createElement('div');
       row.className = 'person';
+      const avatar = document.createElement('span');
+      fillAvatar(avatar, person, online.includes(person.id));
       const name = document.createElement('button');
       name.type = 'button';
       name.className = 'who' + (online.includes(person.id) ? ' on' : '') + (person.id === currentId ? ' active' : '');
@@ -1845,7 +2312,7 @@
         if (!(friends.some((f) => f.id === person.id) || person.relation === 'friend')) return;
         openChat({ id: person.id, username: person.username });
       };
-      row.appendChild(name);
+      row.append(avatar, name);
       if (actionLabel) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -1873,7 +2340,7 @@
         groups.map((g) => `${g.id}|${g.name}|${g.preview || ''}|${g.previewAt || 0}|${g.previewReady ? 1 : 0}|${(g.members || []).length}`).join(';'),
         online.join(','),
         [...unread].join(','),
-        friends.map((f) => `${f.id}|${f.username}|${f.preview || ''}|${f.previewAt || 0}|${f.previewReady ? 1 : 0}`).join(';'),
+        friends.map((f) => `${f.id}|${f.username}|${f.preview || ''}|${f.previewAt || 0}|${f.previewReady ? 1 : 0}|${f.avatar ? f.avatar.length : 0}`).join(';'),
         incoming.map((p) => `${p.id}|${p.username}`).join(','),
         outgoing.join(','),
         blocked.map((p) => `${p.id}|${p.username}`).join(','),
@@ -1915,6 +2382,9 @@
 
     function showPeople() {
       showSettings(false);
+      chatEl.classList.remove('profile');
+      closeBell();
+      syncTabs();
       openTicket += 1;
       threadReady = false;
       pendingLive.length = 0;
@@ -1944,6 +2414,7 @@
     }
 
     function openChat(person) {
+      readNotices(person.id);
       closeMsgMenu();
       showSettings(false);
       stopRecording(true);
@@ -2270,6 +2741,7 @@
     }
 
     function openGroup(group) {
+      readNotices(group.id);
       closeMsgMenu();
       showSettings(false);
       stopRecording(true);
@@ -2672,9 +3144,140 @@
       settingsNote('Os avisos não foram permitidos.');
     };
 
+    function syncTabs() {
+      const profile = chatEl.classList.contains('profile');
+      $('tabProfile').setAttribute('aria-selected', profile ? 'true' : 'false');
+      $('tabChats').setAttribute('aria-selected', profile ? 'false' : 'true');
+    }
+
+    function closeBell() {
+      $('bellPanel').hidden = true;
+      $('bell').setAttribute('aria-expanded', 'false');
+    }
+
+    function pushNotice(item) {
+      if (!item || !item.id || notices.some((notice) => notice.id === item.id)) return;
+      notices.unshift({ ...item, read: false, at: Date.now() });
+      if (notices.length > 30) notices.pop();
+      renderBell();
+    }
+
+    function renderBell() {
+      const fresh = notices.filter((item) => !item.read).length;
+      const count = $('bellCount');
+      count.hidden = !fresh;
+      count.textContent = fresh > 9 ? '9+' : String(fresh);
+      $('bellEmpty').hidden = notices.length > 0;
+      const list = $('bellList');
+      list.replaceChildren();
+      notices.slice(0, 20).forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'bell-item' + (item.read ? '' : ' fresh');
+        const title = document.createElement('strong');
+        title.textContent = item.title || 'interweb';
+        const text = document.createElement('span');
+        text.textContent = item.text || '';
+        btn.append(title, text);
+        btn.onclick = () => openNotice(item);
+        list.appendChild(btn);
+      });
+    }
+
+    function readNotices(ref) {
+      let changed = false;
+      notices.forEach((item) => {
+        if (item.ref === ref && !item.read) {
+          item.read = true;
+          changed = true;
+        }
+      });
+      if (changed) renderBell();
+    }
+
+    function openNotice(item) {
+      item.read = true;
+      closeBell();
+      renderBell();
+      if (item.kind === 'request') {
+        showProfile(false);
+        if (currentId) showPeople();
+        return;
+      }
+      if (item.grouped) {
+        const group = groups.find((entry) => entry.id === item.ref);
+        if (group) openGroup(group);
+        return;
+      }
+      const friend = friends.find((entry) => entry.id === item.ref);
+      if (friend) openChat({ id: friend.id, username: friend.username });
+    }
+
+    function paintTheme() {
+      const mode = document.documentElement.getAttribute('data-theme');
+      $('themeLight').setAttribute('aria-pressed', mode === 'light' ? 'true' : 'false');
+      $('themeDark').setAttribute('aria-pressed', mode === 'dark' ? 'true' : 'false');
+      const dark = mode === 'dark' || (!mode && matchMedia('(prefers-color-scheme: dark)').matches);
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', dark ? '#0d1326' : '#eef2f8');
+    }
+
+    function chooseTheme(mode) {
+      document.documentElement.setAttribute('data-theme', mode);
+      try { localStorage.setItem('iw-theme', mode); } catch { /* a escolha vale nesta visita */ }
+      paintTheme();
+    }
+
+    function paintProfile() {
+      $('profileName').textContent = myName || 'Seu perfil';
+      fillAvatar($('avatarFace'), { username: myName || '?', avatar: myAvatar }, false);
+      paintTheme();
+    }
+
+    function showProfile(on) {
+      if (on) {
+        chatEl.classList.remove('settings');
+        $('settingsBtn').setAttribute('aria-expanded', 'false');
+        closeBell();
+        closeMsgMenu();
+        paintProfile();
+      }
+      chatEl.classList.toggle('profile', !!on);
+      syncTabs();
+    }
+
+    async function shrinkAvatar(file) {
+      if (file.type === 'image/heic' || file.type === 'image/heif' || /\.heic$/i.test(file.name || '')) {
+        throw new Error('heic');
+      }
+      const bitmap = await createImageBitmap(file);
+      const size = 160;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      const scale = Math.max(size / bitmap.width, size / bitmap.height);
+      const width = bitmap.width * scale;
+      const height = bitmap.height * scale;
+      ctx.drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
+      bitmap.close();
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.72));
+      if (!blob) throw new Error('foto');
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('foto'));
+        reader.readAsDataURL(blob);
+      });
+      if (!data.startsWith('data:image/jpeg;base64,') || data.length > 28000) throw new Error('grande');
+      return data;
+    }
+
     function showSettings(on) {
       chatEl.classList.toggle('settings', !!on);
+      if (on) chatEl.classList.remove('profile');
       $('settingsBtn').setAttribute('aria-expanded', on ? 'true' : 'false');
+      syncTabs();
       if (on) {
         closeMsgMenu();
         syncNotifyButton();
@@ -2691,19 +3294,66 @@
     }
 
     let installEvent = null;
+    let pushAsked = false;
     const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
     function syncInstall() {
       const text = $('installText');
+      const openText = $('installOpenText');
+      const loginText = $('installLoginText');
       if (standalone()) {
-        $('installBtn').hidden = true;
-        text.textContent = 'O interweb já está na tela de início.';
+        if ($('installBtn')) $('installBtn').hidden = true;
+        if ($('installChoices')) $('installChoices').hidden = true;
+        if ($('installChoicesLogin')) $('installChoicesLogin').hidden = true;
+        if ($('installOpen')) $('installOpen').setAttribute('aria-expanded', 'false');
+        if ($('installOpenLogin')) $('installOpenLogin').setAttribute('aria-expanded', 'false');
+        const done = 'O interweb já está na tela de início.';
+        if (text) text.textContent = done;
+        if (openText) openText.textContent = done;
+        if (loginText) loginText.textContent = done;
         return;
       }
-      $('installBtn').hidden = false;
-      if (installEvent) text.textContent = 'Toque para colocar o interweb na tela de início.';
-      else if (ios()) text.textContent = 'Toque para ver o passo a passo no Safari.';
-      else text.textContent = 'No menu do navegador, escolha Instalar aplicativo ou Adicionar à tela de início.';
+      if ($('installBtn')) $('installBtn').hidden = false;
+      const line = installEvent
+        ? 'Toque para colocar o interweb na tela de início.'
+        : (ios() ? 'Toque para ver o passo a passo no Safari.' : 'No menu do navegador: Instalar ou Adicionar à tela de início.');
+      if (text) text.textContent = line;
+      if (loginText) loginText.textContent = line;
+      if (openText) openText.textContent = 'iPhone ou tela de início.';
+    }
+
+    function toggleChoices(boxId, buttonId) {
+      const box = $(boxId);
+      const btn = $(buttonId);
+      if (!box || !btn || standalone()) return;
+      const show = box.hidden;
+      box.hidden = !show;
+      btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+    }
+
+    function askNotifications() {
+      if (pushAsked || !('Notification' in window) || Notification.permission === 'granted') return;
+      pushAsked = true;
+      const allow = $('pushAllow');
+      const later = $('pushLater');
+      if (Notification.permission === 'denied') {
+        $('pushAskText').textContent = 'Os avisos estão bloqueados. Ative as notificações do interweb nas configurações do navegador.';
+        allow.hidden = true;
+        later.textContent = 'Entendi';
+      } else if (ios() && !standalone()) {
+        $('pushAskText').textContent = 'Para receber avisos, coloque o interweb na Tela de Início e abra pelo ícone. A permissão só aparece depois disso.';
+        allow.hidden = false;
+        allow.textContent = 'Ver como instalar';
+        allow.dataset.mode = 'install';
+        later.textContent = 'Agora não';
+      } else {
+        $('pushAskText').textContent = 'Permita os avisos para saber quando chegar uma mensagem.';
+        allow.hidden = false;
+        allow.textContent = 'Permitir';
+        allow.dataset.mode = 'ask';
+        later.textContent = 'Agora não';
+      }
+      $('pushAsk').hidden = false;
     }
 
     window.addEventListener('beforeinstallprompt', (event) => {
@@ -2717,6 +3367,48 @@
     });
 
     $('settingsBtn').onclick = () => showSettings(!chatEl.classList.contains('settings'));
+    $('tabChats').onclick = () => {
+      showProfile(false);
+      showSettings(false);
+    };
+    $('tabProfile').onclick = () => showProfile(true);
+    $('profileSettings').onclick = () => showSettings(true);
+    $('profileLogout').onclick = () => logout();
+    $('themeLight').onclick = () => chooseTheme('light');
+    $('themeDark').onclick = () => chooseTheme('dark');
+    $('avatarBtn').onclick = () => $('avatarInput').click();
+    $('avatarClear').onclick = () => {
+      myAvatar = '';
+      paintProfile();
+      send({ type: 'avatar', avatar: '' });
+    };
+    $('avatarInput').onchange = () => {
+      const file = $('avatarInput').files && $('avatarInput').files[0];
+      $('avatarInput').value = '';
+      if (!file) return;
+      shrinkAvatar(file).then((photo) => {
+        myAvatar = photo;
+        paintProfile();
+        send({ type: 'avatar', avatar: photo });
+      }).catch(() => hint('Não foi possível usar esta foto. Escolha um JPG ou PNG menor.'));
+    };
+    $('bell').onclick = () => {
+      const open = $('bellPanel').hidden;
+      $('bellPanel').hidden = !open;
+      $('bell').setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        renderBell();
+        notices.forEach((item) => { item.read = true; });
+        $('bellCount').hidden = true;
+      }
+    };
+    document.addEventListener('pointerdown', (event) => {
+      if ($('bellPanel').hidden) return;
+      if (event.target.closest('#bellPanel') || event.target.closest('#bell')) return;
+      closeBell();
+    });
+    renderBell();
+    paintTheme();
     $('settingsBack').onclick = () => showSettings(false);
 
     const retentionChoices = [0, 7, 14, 30, 90, 180, 365];
@@ -2764,16 +3456,35 @@
         showIosInstall();
         return;
       }
-      const text = 'No Chrome do Android, abra o menu do navegador e escolha Instalar aplicativo ou Adicionar à tela de início.';
-      const androidText = $('androidAppText');
-      if (androidText) androidText.textContent = text;
+      const text = 'No menu do navegador, escolha Instalar aplicativo ou Adicionar à tela de início.';
       settingsNote(text);
     }
     $('installBtn').onclick = () => installApp();
-    const androidLogin = $('getAndroid');
-    if (androidLogin) androidLogin.onclick = () => installApp();
-    const androidApp = $('getAndroidApp');
-    if (androidApp) androidApp.onclick = () => installApp();
+    if ($('installLogin')) $('installLogin').onclick = () => installApp();
+    $('installOpen').onclick = () => toggleChoices('installChoices', 'installOpen');
+    if ($('installOpenLogin')) $('installOpenLogin').onclick = () => toggleChoices('installChoicesLogin', 'installOpenLogin');
+    $('pushLater').onclick = () => { $('pushAsk').hidden = true; };
+    $('pushAllow').onclick = async () => {
+      if ($('pushAllow').dataset.mode === 'install') {
+        $('pushAsk').hidden = true;
+        showSettings(true);
+        const box = $('installChoices');
+        box.hidden = false;
+        $('installOpen').setAttribute('aria-expanded', 'true');
+        showIosInstall();
+        return;
+      }
+      let result = 'default';
+      try { result = await Notification.requestPermission(); } catch { result = 'default'; }
+      $('pushAsk').hidden = true;
+      syncNotifyButton();
+      if (result === 'granted') {
+        const saved = await subscribePush();
+        if (chatEl.classList.contains('settings')) settingsNote(saved === 'saved' ? '' : pushNote(saved));
+      } else if (result === 'denied') {
+        settingsNote('Os avisos estão bloqueados nas configurações do navegador.');
+      }
+    };
     const showIosInstall = () => {
       const steps = 'No Safari, toque em Compartilhar, o quadrado com a seta para cima. Depois toque em Adicionar à Tela de Início e confirme em Adicionar. O iPhone não instala um arquivo baixado do site.';
       const note = $('iosSteps');
@@ -2802,6 +3513,7 @@
       const mine = m.from === myId || m.name === myName;
       el.className = 'msg' + (mine ? ' me' : '') + (fresh ? ' fresh' : '') + (m.pending ? ' pending' : '');
       if (m.id) el.dataset.id = m.id;
+      if (m.clientId) el.dataset.clientId = m.clientId;
       el.dataset.text = previewText(m);
       el.dataset.time = String(m.time || 0);
       const who = document.createElement('div');
@@ -2908,13 +3620,25 @@
     function addMessage(m, sent) {
       const empty = box.querySelector('.sys');
       if (empty && !box.querySelector('.msg')) empty.remove();
-      const follow = !sent && nearBottom();
-      box.appendChild(messageNode(m, true));
-      if (sent) followSent();
-      else if (follow) jumpToBottom();
-      const cached = currentId && threadCache.get(storeKey(currentKind, currentId));
-      if (cached && ((m.id && !cached.messages.some((item) => item.id === m.id)) || m.pending)) cached.messages.push({ ...m });
-      paintedKey = cached ? threadKey(cached.messages) : '';
+      const duplicate = m.id && [...box.querySelectorAll('.msg')].some((el) => el.dataset.id === m.id);
+      if (!duplicate) {
+        const follow = !sent && nearBottom();
+        box.appendChild(messageNode(m, true));
+        if (sent) followSent();
+        else if (follow) jumpToBottom();
+      }
+      if (currentId) {
+        const key = storeKey(currentKind, currentId);
+        let cached = threadCache.get(key);
+        if (!cached) {
+          cached = { at: Date.now(), messages: [], older: false };
+          threadCache.set(key, cached);
+        }
+        const known = (m.id && cached.messages.some((item) => item.id === m.id))
+          || (m.clientId && cached.messages.some((item) => item.clientId === m.clientId));
+        if (!known) cached.messages.push({ ...m });
+        paintedKey = threadKey(cached.messages);
+      }
       rememberThreads();
     }
 
@@ -3627,6 +4351,7 @@
             preview: friend.preview || '',
             previewAt: friend.previewAt || 0,
             publicKey: friend.publicKey || '',
+            avatar: friend.avatar || '',
           })),
           groups: groups.map((group) => ({
             id: group.id,
@@ -3639,7 +4364,7 @@
               publicKey: member.publicKey || '',
             })),
           })),
-          incoming: incoming.map((person) => ({ id: person.id, username: person.username })),
+          incoming: incoming.map((person) => ({ id: person.id, username: person.username, avatar: person.avatar || '' })),
           outgoing: outgoing.slice(),
           blocked: blocked.map((person) => ({ id: person.id, username: person.username })),
         }));
@@ -3848,6 +4573,13 @@
       return a.from === b.from && a.text === b.text && a.time === b.time;
     }
 
+    function coversPending(saved, item) {
+      if (!item || !item.pending) return false;
+      if (item.id && saved.id && item.id === saved.id) return true;
+      if (item.wire && saved.text === item.wire) return true;
+      return sameMessage(saved, item) || !!(item.text && saved.text === item.text && saved.from === item.from);
+    }
+
     let findRefresh = 0;
     function refreshFind() {
       if ($('findBar').hidden) return;
@@ -3984,12 +4716,27 @@
         .filter((msg) => !floor || !msg.time || msg.time >= floor)
         .map((msg) => (!msg.mediaUrl && previous.has(msg.id) ? { ...msg, mediaUrl: previous.get(msg.id) } : msg));
       const live = pendingLive.splice(0, pendingLive.length);
-      const kept = (threadCache.get(key)?.messages || []).filter((item) => item.pending && !history.some((saved) => sameMessage(saved, item) || (item.text && saved.text === item.text && saved.from === item.from)));
+      const kept = (threadCache.get(key)?.messages || []).filter((item) => item.pending && !history.some((saved) => coversPending(saved, item)));
       const ids = new Set(history.map((msg) => msg.id).filter(Boolean));
       const firstTime = history.length ? history[0].time : Infinity;
       const prev = threadCache.get(key);
       const keptOlder = (prev?.messages || []).filter((msg) => msg.id && !msg.pending && !ids.has(msg.id) && msg.time < firstTime && (!floor || msg.time >= floor));
       const older = keptOlder.length ? prev.older === true : !!m.older;
+      live.forEach((item) => {
+        if (item.id && history.some((saved) => saved.id === item.id)) return;
+        const pending = kept.find((row) => row.pending && row.wire && item.text && row.wire === item.text);
+        if (pending) {
+          pending.id = item.id;
+          pending.pending = false;
+          pending.time = item.time;
+          pending.text = item.text;
+          pending.kind = item.kind || pending.kind;
+          if (item.mediaUrl) pending.mediaUrl = item.mediaUrl;
+          pending.wire = '';
+          return;
+        }
+        if (!history.some((saved) => sameMessage(saved, item)) && !kept.some((row) => row.id && row.id === item.id)) kept.push(item);
+      });
       threadCache.set(key, { at: Date.now(), messages: keptOlder.concat(history).concat(kept), older });
       const last = history[history.length - 1] || live[live.length - 1];
       if (last) notePreview(subject.id, previewText(last), last.time);
@@ -3997,9 +4744,6 @@
       threadReady = true;
       setThread({ id: subject.id, username: subject.username || subject.name }, false, kind);
       showThread(history.concat(kept), '', pinned);
-      live.forEach((item) => {
-        if (!history.some((saved) => saved.id === item.id || sameMessage(saved, item))) addMessage(item, item.from === myId);
-      });
       if (live.length) box.querySelector('.sys')?.remove();
       rememberThreads();
       renderPeople();
@@ -4070,27 +4814,54 @@
     }
 
     function replacePending(m) {
-      const pending = m.from === myId ? box.querySelector('.msg.pending.me') : null;
-      if (!pending) return false;
+      if (!m || m.from !== myId || !currentId) return false;
+      const cached = threadCache.get(storeKey(currentKind, currentId));
+      const rows = cached ? cached.messages : [];
+      let item = rows.find((row) => row.pending && row.wire && m.text && row.wire === m.text);
+      if (!item) {
+        const open = rows.filter((row) => row.pending && row.from === m.from && !row.wire);
+        if (open.length === 1) item = open[0];
+      }
+      const pending = item && item.clientId
+        ? box.querySelector(`.msg.pending.me[data-client-id="${item.clientId}"]`)
+        : box.querySelector('.msg.pending.me');
+      const seen = m.id && [...box.querySelectorAll('.msg')].find((el) => el.dataset.id === m.id);
+      const finish = () => {
+        if (!item) return;
+        item.id = m.id;
+        item.time = m.time;
+        item.pending = false;
+        item.text = m.text;
+        item.kind = m.kind || item.kind;
+        if (m.mediaUrl) item.mediaUrl = m.mediaUrl;
+        item.wire = '';
+        if (cached) {
+          const seenIds = new Set();
+          cached.messages = cached.messages.filter((row) => {
+            if (!row.id) return true;
+            if (seenIds.has(row.id)) return false;
+            seenIds.add(row.id);
+            return true;
+          });
+          paintedKey = threadKey(cached.messages);
+        }
+        rememberThreads();
+      };
+      if (seen) {
+        if (pending && pending !== seen) pending.remove();
+        finish();
+        return true;
+      }
+      if (!pending) {
+        if (cached && m.id && rows.some((row) => row.id === m.id)) return true;
+        return false;
+      }
       pending.classList.remove('pending');
       if (m.id) pending.dataset.id = m.id;
       pending.dataset.time = String(m.time || 0);
       const time = pending.querySelector('.time');
       if (time) time.textContent = fmt(m.time);
-      const cached = threadCache.get(storeKey(currentKind, currentId));
-      if (cached) {
-        const item = cached.messages.find((row) => row.pending && row.from === m.from);
-        if (item) {
-          item.id = m.id;
-          item.time = m.time;
-          item.pending = false;
-          item.text = m.text;
-          item.kind = m.kind || item.kind;
-          item.mediaUrl = m.mediaUrl || '';
-        }
-        paintedKey = threadKey(cached.messages);
-      }
-      rememberThreads();
+      finish();
       return true;
     }
 
@@ -4101,6 +4872,7 @@
       fitScreen();
       syncNotifyButton();
       prepareNotifications();
+      askNotifications();
     connect();
     }
 
@@ -4148,7 +4920,22 @@
       });
       groups.sort((a, b) => (b.previewAt || 0) - (a.previewAt || 0) || a.name.localeCompare(b.name, 'pt-BR'));
       if (!$('groupForm').hidden) renderGroupPicks();
+      const seenIncoming = bellReady ? new Set(incoming.map((person) => person.id)) : null;
       incoming = m.incoming || [];
+      if (seenIncoming) {
+        incoming.forEach((person) => {
+          if (!seenIncoming.has(person.id)) {
+            pushNotice({
+              id: `req:${person.id}`,
+              kind: 'request',
+              title: person.username || 'Pedido',
+              text: 'Pediu para ser seu amigo',
+              ref: person.id,
+            });
+          }
+        });
+      }
+      bellReady = true;
       outgoing = m.outgoing || [];
       blocked = m.blocked || [];
       online = m.online || [];
@@ -4227,8 +5014,10 @@
         if (m.type === 'push_saved') {
           if (pushWait) pushWait(m.ok ? 'saved' : (m.missing ? 'database' : 'save'));
         } else if (m.type === 'welcome') {
-        myName = m.name;
+          myName = m.name;
           myId = m.id;
+          myAvatar = typeof m.avatar === 'string' ? m.avatar : '';
+          paintProfile();
           restoreThreads();
           if (!friends.length && !groups.length) restorePeople();
           showRetention(Number(m.retention) || 0);
@@ -4247,6 +5036,7 @@
               ? { type: 'open', groupId: currentId, ticket: openTicket }
               : { type: 'open', userId: currentId, ticket: openTicket });
           } else showThread([]);
+          pumpOutbox();
         } else if (m.type === 'roster') {
           applyRoster(m);
         } else if (m.type === 'search') {
@@ -4301,6 +5091,16 @@
           const other = grouped ? m.groupId : (m.from === myId ? m.to : m.from);
           const key = grouped ? storeKey('group', other) : other;
           const viewing = other === currentId && (grouped ? currentKind === 'group' : currentKind !== 'group');
+          if (m.from !== myId && !(viewing && threadReady)) {
+            pushNotice({
+              id: m.id || `${other}:${m.time}`,
+              kind: grouped ? 'group' : 'message',
+              title: grouped ? (m.groupName || 'Grupo') : (m.name || 'Nova mensagem'),
+              text: previewText(m),
+              ref: other,
+              grouped,
+            });
+          }
           notePreview(other, previewText(m), m.time);
           if (viewing && threadReady) {
             if (!replacePending(m)) addMessage(m, m.from === myId);
@@ -4324,15 +5124,11 @@
           notifyIncoming(m);
         } else if (m.type === 'message_hidden') {
           forgetMessage(m.id);
+        } else if (m.type === 'avatar') {
+          myAvatar = typeof m.avatar === 'string' ? m.avatar : '';
+          paintProfile();
         } else if (m.type === 'notice') {
           hint(m.text);
-          const pending = [...box.querySelectorAll('.msg.pending')].pop();
-          if (pending && currentId) {
-            pending.remove();
-            const cached = threadCache.get(storeKey(currentKind, currentId));
-            if (cached) cached.messages = cached.messages.filter((row) => !row.pending);
-            paintedKey = cached ? threadKey(cached.messages) : '';
-          }
           if (currentId) {
             const el = document.createElement('div');
             el.className = 'sys';
@@ -4370,13 +5166,16 @@
       let packed = '';
       try { packed = await seal({ t: text }, people); }
       catch { threadNote('Não foi possível proteger a mensagem.'); return; }
-    input.value = '';
+      input.value = '';
       const reply = replying;
       clearReply();
-      addMessage({ from: myId, name: myName, text, kind: 'text', time: Date.now(), pending: true, reply }, true);
-      outbox.push(currentKind === 'group'
-        ? { type: 'message', groupId: currentId, text: packed, kind: 'text', replyTo: reply ? reply.id : '' }
-        : { type: 'message', to: currentId, text: packed, kind: 'text', replyTo: reply ? reply.id : '' });
+      const clientId = crypto.randomUUID();
+      addMessage({ from: myId, name: myName, text, kind: 'text', time: Date.now(), pending: true, reply, clientId, wire: packed }, true);
+      outbox.push({
+        payload: currentKind === 'group'
+          ? { type: 'message', groupId: currentId, text: packed, kind: 'text', replyTo: reply ? reply.id : '', clientId }
+          : { type: 'message', to: currentId, text: packed, kind: 'text', replyTo: reply ? reply.id : '', clientId },
+      });
       pumpOutbox();
     });
 
@@ -4388,8 +5187,28 @@
         setTimeout(() => { pumping = false; pumpOutbox(); }, wait);
         return;
       }
+      if (!ws || ws.readyState !== 1) {
+        pumping = true;
+        setTimeout(() => { pumping = false; pumpOutbox(); }, 400);
+        return;
+      }
+      const next = outbox[0];
+      const payload = next && next.payload ? next.payload : next;
+      if (next && next.inflight) {
+        outbox.shift();
+        pumpOutbox();
+        return;
+      }
       lastSend = Date.now();
-      send(outbox.shift());
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch {
+        pumping = true;
+        setTimeout(() => { pumping = false; pumpOutbox(); }, 400);
+        return;
+      }
+      if (next && next.payload) next.inflight = true;
+      outbox.shift();
       if (!outbox.length) return;
       pumping = true;
       setTimeout(() => { pumping = false; pumpOutbox(); }, 300);
@@ -4501,8 +5320,9 @@
         return;
       }
       if (replyTo) clearReply();
+      const clientId = crypto.randomUUID();
       const localUrl = URL.createObjectURL(file);
-      addMessage({ from: myId, name: myName, text: '', kind, mediaUrl: localUrl, time: Date.now(), pending: true, reply }, true);
+      addMessage({ from: myId, name: myName, text: '', kind, mediaUrl: localUrl, time: Date.now(), pending: true, reply, clientId, wire: packed }, true);
       setComposer(false);
       $('msgInput').placeholder = 'Enviando…';
       let error = null;
@@ -4519,19 +5339,22 @@
           : `Mensagem para ${$('peer').textContent}`;
       }
       if (error) {
-        const pending = stillHere ? box.querySelector('.msg.pending.me') : null;
+        const pending = box.querySelector(`.msg.pending.me[data-client-id="${clientId}"]`);
         if (pending) pending.remove();
         const cached = threadCache.get(storeKey(targetKind, target));
-        if (cached) cached.messages = cached.messages.filter((row) => !row.pending);
+        if (cached) cached.messages = cached.messages.filter((row) => row.clientId !== clientId);
         if (stillHere) paintedKey = cached ? threadKey(cached.messages) : '';
         rememberThreads();
         URL.revokeObjectURL(localUrl);
         if (stillHere) threadNote(storageNote(error));
         return;
       }
-      send(targetKind === 'group'
-        ? { type: 'message', groupId: target, kind, mediaPath: path, text: packed, replyTo }
-        : { type: 'message', to: target, kind, mediaPath: path, text: packed, replyTo });
+      outbox.push({
+        payload: targetKind === 'group'
+          ? { type: 'message', groupId: target, kind, mediaPath: path, text: packed, replyTo, clientId }
+          : { type: 'message', to: target, kind, mediaPath: path, text: packed, replyTo, clientId },
+      });
+      pumpOutbox();
     }
 
     $('attach').onclick = () => { if (!$('attach').disabled) $('fileInput').click(); };

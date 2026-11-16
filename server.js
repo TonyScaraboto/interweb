@@ -23,7 +23,7 @@ const MAX_PAYLOAD = 32 * 1024;
 const MAX_CONNECTIONS = 200;
 const MAX_SOCKETS_PER_USER = 4;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const PACE_MS = { search: 400, friend_request: 500, friend_respond: 500, open: 300, hide: 300, group_create: 1000, group_leave: 500, library: 500, thread_search: 400, block: 500, unblock: 500, clear: 1000, key: 1000, retention: 1000 };
+const PACE_MS = { search: 400, friend_request: 500, friend_respond: 500, open: 300, hide: 300, group_create: 1000, group_leave: 500, library: 500, thread_search: 400, block: 500, unblock: 500, clear: 1000, key: 1000, retention: 1000, avatar: 1500 };
 const RETENTION_CHOICES = [7, 14, 30, 90, 180, 365];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const validRetention = (value) => (RETENTION_CHOICES.includes(Number(value)) ? Number(value) : null);
@@ -144,11 +144,21 @@ function takeBody(text) {
   }
 }
 
+function validAvatar(value) {
+  return typeof value === 'string' && value.startsWith('data:image/jpeg;base64,') && value.length >= 32 && value.length <= 28000
+    ? value
+    : '';
+}
+
 async function loadPeople(db, ids) {
   const names = new Map();
   const keys = new Map();
-  if (!ids.length) return { names, keys };
-  let { data, error } = await db.from('profiles').select('id, username, public_key').in('id', ids);
+  const avatars = new Map();
+  if (!ids.length) return { names, keys, avatars };
+  let { data, error } = await db.from('profiles').select('id, username, public_key, avatar').in('id', ids);
+  if (error && missingColumn(error)) {
+    ({ data, error } = await db.from('profiles').select('id, username, public_key').in('id', ids));
+  }
   if (error && missingColumn(error)) {
     ({ data, error } = await db.from('profiles').select('id, username').in('id', ids));
   }
@@ -156,8 +166,29 @@ async function loadPeople(db, ids) {
   for (const person of data || []) {
     names.set(person.id, person.username);
     if (person.public_key) keys.set(person.id, person.public_key);
+    const photo = validAvatar(person.avatar);
+    if (photo) avatars.set(person.id, photo);
   }
-  return { names, keys };
+  return { names, keys, avatars };
+}
+
+async function saveAvatar(user, data) {
+  const photo = data ? validAvatar(data) : '';
+  if (data && !photo) {
+    sendTo(user.id, { type: 'notice', text: 'Escolha uma foto menor. Ela é reduzida antes de salvar.' });
+    return;
+  }
+  const { error } = await user.db.from('profiles').update({ avatar: photo || null }).eq('id', user.id);
+  if (error) {
+    if (missingColumn(error)) {
+      sendTo(user.id, { type: 'notice', text: 'Para a foto de perfil, rode de novo o arquivo supabase/schema.sql no SQL Editor.' });
+      return;
+    }
+    throw error;
+  }
+  user.avatar = photo;
+  sendTo(user.id, { type: 'avatar', avatar: photo });
+  await refreshFriends(user);
 }
 
 async function savePublicKey(ws, user, key) {
@@ -277,7 +308,10 @@ async function textBodies(db, table, rows) {
 }
 
 async function ensureProfile(db, user) {
-  let rowQuery = await db.from('profiles').select('username, retention_days').eq('id', user.id).maybeSingle();
+  let rowQuery = await db.from('profiles').select('username, retention_days, avatar').eq('id', user.id).maybeSingle();
+  if (rowQuery.error && missingColumn(rowQuery.error)) {
+    rowQuery = await db.from('profiles').select('username, retention_days').eq('id', user.id).maybeSingle();
+  }
   if (rowQuery.error && missingColumn(rowQuery.error)) {
     rowQuery = await db.from('profiles').select('username').eq('id', user.id).maybeSingle();
   }
@@ -286,6 +320,7 @@ async function ensureProfile(db, user) {
   if (row) {
     user.name = row.username;
     user.retentionDays = validRetention(row.retention_days);
+    user.avatar = validAvatar(row.avatar);
     return;
   }
   user.retentionDays = null;
@@ -314,13 +349,13 @@ async function rosterCore(db, id) {
     .or(`requester.eq.${id},addressee.eq.${id}`);
   if (error) throw error;
   const otherIds = [...new Set((links || []).map((l) => (l.requester === id ? l.addressee : l.requester)))];
-  const { names, keys } = await loadPeople(db, otherIds);
+  const { names, keys, avatars } = await loadPeople(db, otherIds);
   const friends = [];
   const incoming = [];
   const outgoing = [];
   for (const link of links || []) {
     const other = link.requester === id ? link.addressee : link.requester;
-    const item = { id: other, username: names.get(other) || 'usuário', preview: '', previewAt: 0, publicKey: keys.get(other) || '' };
+    const item = { id: other, username: names.get(other) || 'usuário', preview: '', previewAt: 0, publicKey: keys.get(other) || '', avatar: avatars.get(other) || '' };
     if (link.status === 'accepted') friends.push(item);
     else if (link.addressee === id) incoming.push(item);
     else outgoing.push(item);
@@ -526,12 +561,20 @@ function escapeLike(s) {
 async function searchUsers(ws, user, query) {
   const q = clean(query, 20);
   if (q.length < 2) return send(ws, { type: 'search', results: [] });
-  const { data, error } = await user.db
+  let { data, error } = await user.db
     .from('profiles')
-    .select('id, username')
+    .select('id, username, avatar')
     .ilike('username', `%${escapeLike(q)}%`)
     .neq('id', user.id)
     .limit(8);
+  if (error && missingColumn(error)) {
+    ({ data, error } = await user.db
+      .from('profiles')
+      .select('id, username')
+      .ilike('username', `%${escapeLike(q)}%`)
+      .neq('id', user.id)
+      .limit(8));
+  }
   if (error) throw error;
   const social = user.social || { friends: [], incoming: [], outgoing: [], blocked: [] };
   const relation = (id) => {
@@ -544,7 +587,7 @@ async function searchUsers(ws, user, query) {
   const results = await Promise.all((data || []).map(async (person) => {
     let state = relation(person.id);
     if (state === 'none' && await blockedPair(user.db, user.id, person.id)) state = 'unavailable';
-    return { id: person.id, username: person.username, relation: state };
+    return { id: person.id, username: person.username, relation: state, avatar: validAvatar(person.avatar) };
   }));
   send(ws, { type: 'search', results });
 }
@@ -1532,7 +1575,7 @@ wss.on('connection', (ws) => {
       try {
         await ensureProfile(user.db, user);
         void markConnected(user, true);
-        send(ws, { type: 'welcome', name: user.name, id: user.id, retention: user.retentionDays || 0 });
+        send(ws, { type: 'welcome', name: user.name, id: user.id, retention: user.retentionDays || 0, avatar: user.avatar || '' });
         void purgeExpired(user).catch((err) => console.error('purge', err?.message || err));
         const pendingRoster = publishRoster(user);
         user.rosterTask = pendingRoster;
@@ -1542,7 +1585,7 @@ wss.on('connection', (ws) => {
           .finally(() => { if (user.rosterTask === pendingRoster) user.rosterTask = null; });
       } catch (error) {
         fail(ws, error);
-        send(ws, { type: 'welcome', name: user.name, id: user.id, retention: user.retentionDays || 0 });
+        send(ws, { type: 'welcome', name: user.name, id: user.id, retention: user.retentionDays || 0, avatar: user.avatar || '' });
       }
       return;
     }
@@ -1600,6 +1643,8 @@ wss.on('connection', (ws) => {
         if (!limited(ws, 'clear')) await clearThread(user, data.userId);
       } else if (data.type === 'retention') {
         if (!limited(ws, 'retention')) await saveRetention(user, data.days);
+      } else if (data.type === 'avatar') {
+        if (!limited(ws, 'avatar')) await saveAvatar(user, data.avatar);
       } else if (data.type === 'message') {
         const now = Date.now();
         if (now - ws.lastMsg < 300) return;

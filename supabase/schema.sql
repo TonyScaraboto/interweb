@@ -9,6 +9,10 @@ create table if not exists public.profiles (
 
 alter table public.profiles add column if not exists connected boolean not null default true;
 alter table public.profiles add column if not exists public_key text;
+alter table public.profiles add column if not exists avatar text;
+alter table public.profiles drop constraint if exists profiles_avatar_check;
+alter table public.profiles add constraint profiles_avatar_check
+  check (avatar is null or (char_length(avatar) between 32 and 28000 and avatar like 'data:image/jpeg;base64,%'));
 alter table public.profiles add column if not exists retention_days integer;
 alter table public.profiles drop constraint if exists profiles_retention_days_check;
 alter table public.profiles add constraint profiles_retention_days_check
