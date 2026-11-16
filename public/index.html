@@ -678,12 +678,27 @@
       box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
     }
 
+    .contact > .avatar {
+      padding: 0;
+    }
+
+    .contact > .avatar:hover,
+    .contact-main:hover {
+      filter: none;
+    }
+
     .contact-main {
       flex: 1;
       min-width: 0;
       display: flex;
       flex-direction: column;
       gap: 2px;
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      color: inherit;
+      font-weight: 400;
+      text-align: left;
     }
 
     .contact-name {
@@ -901,7 +916,45 @@
       white-space: nowrap;
       text-align: center;
       font-size: .95rem;
+      font-weight: 400;
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
       color: var(--muted);
+    }
+
+    #peer:hover {
+      filter: none;
+    }
+
+    #peer:disabled {
+      cursor: default;
+    }
+
+    #peerPhoto {
+      display: none;
+      flex: none;
+      width: 40px;
+      height: 40px;
+      margin: 0 8px 0 0;
+      padding: 0;
+      border-radius: 50%;
+      background: transparent;
+      overflow: hidden;
+    }
+
+    #chat.thread #peerPhoto {
+      display: inline-flex;
+    }
+
+    #peerPhoto[hidden] {
+      display: none;
+    }
+
+    #peerPhoto .avatar {
+      width: 40px;
+      height: 40px;
+      font-size: .95rem;
     }
 
     #back {
@@ -949,7 +1002,8 @@
     #threadMenu[hidden],
     #menuBlock[hidden],
     #findBar[hidden],
-    #library[hidden] {
+    #library[hidden],
+    #personCard[hidden] {
       display: none;
     }
 
@@ -1143,6 +1197,121 @@
       .library-sheet {
         border-radius: 22px;
         max-height: min(78%, 680px);
+      }
+    }
+
+    #personCard {
+      position: absolute;
+      z-index: 12;
+      inset: 0;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      background: rgba(8, 12, 20, .55);
+    }
+
+    .person-sheet {
+      display: flex;
+      flex-direction: column;
+      width: min(440px, 100%);
+      max-height: min(92%, 760px);
+      background: var(--bg);
+      border-radius: 28px 28px 0 0;
+      overflow: auto;
+    }
+
+    .person-bar {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px 10px 8px;
+      background: var(--panel);
+    }
+
+    .person-bar h2 {
+      margin: 0;
+      font-size: 1.05rem;
+    }
+
+    #personClose {
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      border-radius: 50%;
+      background: transparent;
+      color: var(--ink);
+    }
+
+    .person-id {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 16px 22px;
+      background: var(--panel);
+      text-align: center;
+    }
+
+    #personPhoto {
+      width: 168px;
+      height: 168px;
+      padding: 0;
+      border-radius: 50%;
+      overflow: hidden;
+      background: transparent;
+    }
+
+    #personPhoto .avatar {
+      width: 168px;
+      height: 168px;
+      font-size: 3.2rem;
+    }
+
+    #personPhoto.can-open {
+      cursor: pointer;
+    }
+
+    #personPhoto.can-open:active {
+      transform: scale(.98);
+    }
+
+    #personName {
+      margin: 8px 0 0;
+      font-size: 1.45rem;
+      letter-spacing: -0.4px;
+    }
+
+    #personHint {
+      margin: 0;
+      min-height: 1.2em;
+      color: var(--muted);
+      font-size: .85rem;
+    }
+
+    .person-media-title {
+      margin: 18px 16px 8px;
+      font-size: .78rem;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    #personMedia {
+      padding: 0 16px calc(20px + env(safe-area-inset-bottom));
+    }
+
+    @media (min-width: 761px) {
+      #personCard {
+        align-items: center;
+        padding: 24px;
+      }
+
+      .person-sheet {
+        border-radius: 28px;
+        max-height: min(86%, 720px);
       }
     }
 
@@ -1926,7 +2095,8 @@
   <header>
       <button type="button" id="back" aria-label="Voltar aos amigos"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
     <span class="logo">inter<b>web</b></span>
-      <span id="peer">Escolha um amigo</span>
+      <button type="button" id="peerPhoto" hidden aria-label="Abrir perfil"><span class="avatar" id="peerFace">?</span></button>
+      <button type="button" id="peer" disabled>Escolha um amigo</button>
       <button type="button" id="leaveGroup" hidden>Sair do grupo</button>
       <span class="right"><span id="status">conectando…</span><button type="button" id="threadMenuBtn" hidden aria-label="Opções da conversa" aria-expanded="false" aria-controls="threadMenu"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button><div id="threadMenu" hidden role="menu"><button type="button" role="menuitem" id="menuMedia">Ver mídias</button><button type="button" role="menuitem" id="menuFind">Buscar na conversa</button><button type="button" role="menuitem" id="menuBlock" class="danger">Bloquear</button></div><button type="button" id="settingsBtn" aria-label="Configurações" aria-expanded="false" aria-controls="settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.43 7.43 0 0 0 .05-.94 7.43 7.43 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.28 7.28 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54a7.28 7.28 0 0 0-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.43 7.43 0 0 0-.05.94 7.43 7.43 0 0 0 .05.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.39 1.05.71 1.63.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.58-.23 1.13-.55 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 15.5 12 3.5 3.5 0 0 1 12 15.5z"/></svg></button><button type="button" id="logout">Sair</button><span class="bell-wrap"><button type="button" id="bell" aria-label="Notificações" aria-expanded="false" aria-controls="bellPanel"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M6 9.5a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10 19a2 2 0 0 0 4 0"/></svg><span id="bellCount" hidden>0</span></button><div id="bellPanel" hidden><p id="bellEmpty" class="bell-empty">Nenhuma notificação agora.</p><div id="bellList"></div></div></span></span>
       <form id="findBar" hidden>
@@ -1945,6 +2115,21 @@
           <button type="button" id="libraryClose" aria-label="Fechar">×</button>
         </div>
         <div id="libraryBody"></div>
+      </div>
+    </section>
+    <section id="personCard" hidden>
+      <div class="person-sheet" role="dialog" aria-modal="true" aria-labelledby="personName">
+        <div class="person-bar">
+          <button type="button" id="personClose" aria-label="Fechar"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
+          <h2 id="personTitle">Contato</h2>
+        </div>
+        <div class="person-id">
+          <button type="button" id="personPhoto" aria-label="Abrir foto de perfil"><span class="avatar" id="personFace">?</span></button>
+          <h3 id="personName"></h3>
+          <p id="personHint"></p>
+        </div>
+        <h3 class="person-media-title">Mídias</h3>
+        <div id="personMedia"></div>
       </div>
     </section>
     <section id="settings" aria-label="Configurações">
@@ -2189,6 +2374,7 @@
       bellReady = false;
       myAvatar = '';
       avatarDirty = false;
+      closePersonCard();
       peopleStamp = '';
     await sb.auth.signOut();
       if (ws) ws.close();
@@ -2214,14 +2400,21 @@
     }
 
     function contactRow(person) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.id = person.id;
-      btn.dataset.name = person.username || '';
-      btn.className = 'contact' + (person.id === currentId && currentKind !== 'group' ? ' active' : '');
-      const avatar = document.createElement('span');
+      const row = document.createElement('div');
+      row.dataset.id = person.id;
+      row.dataset.name = person.username || '';
+      row.className = 'contact' + (person.id === currentId && currentKind !== 'group' ? ' active' : '');
+      const avatar = document.createElement('button');
+      avatar.type = 'button';
+      avatar.setAttribute('aria-label', `Perfil de ${person.username || 'contato'}`);
       fillAvatar(avatar, person, online.includes(person.id));
-      const main = document.createElement('span');
+      avatar.addEventListener('pointerdown', (event) => event.stopPropagation());
+      avatar.onclick = (event) => {
+        event.stopPropagation();
+        openPersonCard(person, 'direct');
+      };
+      const main = document.createElement('button');
+      main.type = 'button';
       main.className = 'contact-main';
       const name = document.createElement('span');
       name.className = 'contact-name';
@@ -2230,21 +2423,15 @@
       preview.className = 'contact-preview';
       preview.textContent = person.preview || (person.previewReady ? 'Sem mensagens' : '');
       main.append(name, preview);
-      btn.append(avatar, main);
+      main.onclick = () => openChat({ id: person.id, username: person.username });
+      row.append(avatar, main);
       if (unread.has(person.id)) {
         const mark = document.createElement('span');
         mark.className = 'badge';
         mark.textContent = 'nova';
-        btn.appendChild(mark);
+        row.appendChild(mark);
       }
-      btn.onclick = () => {
-        if (swallowContactClick) {
-          swallowContactClick = false;
-          return;
-        }
-        openChat({ id: person.id, username: person.username });
-      };
-      return btn;
+      return row;
     }
 
     function personRow(person, actionLabel, action) {
@@ -2327,6 +2514,11 @@
       }
       peopleScroll = scroll;
       if (aside && aside.getClientRects().length) aside.scrollTop = peopleScroll;
+      paintPeer();
+      if (!$('personCard').hidden && cardKind === 'direct') {
+        const shown = friends.find((friend) => friend.id === cardWith);
+        if (shown) paintPersonIdentity(shown, 'direct');
+      }
     }
 
     document.querySelector('aside').addEventListener('scroll', () => {
@@ -2350,9 +2542,12 @@
       closeThreadMenu();
       closeFind();
       closeLibrary();
+      closePersonCard();
       clearReply();
+      $('peer').disabled = true;
       $('peer').textContent = 'Escolha um amigo';
       $('peer').title = '';
+      paintPeer();
       $('msgInput').placeholder = 'Escolha um amigo para conversar';
       setComposer(false);
       stopRecording(true);
@@ -2409,8 +2604,10 @@
         closeThreadMenu();
         closeFind();
         closeLibrary();
+        closePersonCard();
         clearReply();
       }
+      $('peer').disabled = !person;
       $('peer').textContent = person ? person.username : 'Escolha um amigo';
       if (person && currentKind === 'group') {
         const group = groups.find((item) => item.id === person.id);
@@ -2424,6 +2621,7 @@
           ? (currentKind === 'group' ? `Mensagem no grupo ${person.username}` : `Mensagem para ${person.username}`)
           : 'Escolha um amigo para conversar';
       if (loading && key && !threadCache.has(key)) showLoading();
+      paintPeer();
       rememberOpen();
     }
 
@@ -2482,6 +2680,90 @@
     function closeLibrary() {
       $('library').hidden = true;
       $('libraryBody').replaceChildren();
+    }
+
+    let cardWith = '';
+    let cardKind = 'direct';
+
+    function closePersonCard() {
+      cardWith = '';
+      $('personCard').hidden = true;
+      $('personMedia').replaceChildren();
+    }
+
+    function paintPeer() {
+      const btn = $('peerPhoto');
+      if (!currentId) {
+        btn.hidden = true;
+        return;
+      }
+      btn.hidden = false;
+      if (currentKind === 'group') {
+        const group = groups.find((item) => item.id === currentId);
+        const face = $('peerFace');
+        face.className = 'avatar';
+        face.replaceChildren();
+        face.textContent = ((group && group.name) || $('peer').textContent || '?').slice(0, 1).toUpperCase();
+        return;
+      }
+      const friend = friends.find((item) => item.id === currentId) || { username: $('peer').textContent, avatar: '' };
+      fillAvatar($('peerFace'), friend, online.includes(currentId));
+    }
+
+    function paintPersonIdentity(person, kind) {
+      const name = person.username || person.name || (kind === 'group' ? 'Grupo' : 'Contato');
+      $('personTitle').textContent = kind === 'group' ? 'Grupo' : 'Contato';
+      $('personName').textContent = name;
+      const face = $('personFace');
+      if (kind === 'group') {
+        face.className = 'avatar';
+        face.replaceChildren();
+        face.textContent = name.slice(0, 1).toUpperCase();
+        $('personPhoto').classList.remove('can-open');
+        const members = (person.members || []).map((member) => member.username).filter(Boolean);
+        $('personHint').textContent = members.length ? members.join(', ') : '';
+        return;
+      }
+      fillAvatar(face, person, online.includes(person.id));
+      const photo = face.querySelector('img');
+      $('personPhoto').classList.toggle('can-open', !!photo);
+      $('personHint').textContent = photo ? 'Toque na foto para ampliar.' : '';
+    }
+
+    function openCurrentCard() {
+      if (!currentId) return;
+      if (currentKind === 'group') {
+        const group = groups.find((item) => item.id === currentId);
+        openPersonCard({
+          id: currentId,
+          username: (group && group.name) || $('peer').textContent,
+          members: group ? group.members : [],
+        }, 'group');
+        return;
+      }
+      const friend = friends.find((item) => item.id === currentId) || { id: currentId, username: $('peer').textContent, avatar: '' };
+      openPersonCard(friend, 'direct');
+    }
+
+    function openPersonCard(person, kind) {
+      if (!person || !person.id) return;
+      closeThreadMenu();
+      closeFind();
+      closeLibrary();
+      closeMsgMenu();
+      cardKind = kind || 'direct';
+      cardWith = person.id;
+      paintPersonIdentity(person, cardKind);
+      $('personCard').hidden = false;
+      const body = $('personMedia');
+      body.replaceChildren();
+      const note = document.createElement('p');
+      note.className = 'sys';
+      note.textContent = 'Carregando mídias…';
+      body.appendChild(note);
+      send(cardKind === 'group'
+        ? { type: 'library', groupId: person.id }
+        : { type: 'library', userId: person.id });
     }
 
     function markLocalHits(query) {
@@ -2543,6 +2825,7 @@
     function openFind() {
       closeThreadMenu();
       closeLibrary();
+      closePersonCard();
       $('findBar').hidden = false;
       $('findInput').focus();
       wantOlder = true;
@@ -2550,9 +2833,10 @@
     }
 
     async function showLibrary(payload) {
-      if (payload.with !== currentId || $('library').hidden) return;
-      const body = $('libraryBody');
-      body.replaceChildren();
+      const onCard = !$('personCard').hidden && payload.with === cardWith;
+      const onLibrary = !$('library').hidden && payload.with === currentId;
+      if (!onCard && !onLibrary) return;
+      const body = onCard ? $('personMedia') : $('libraryBody');
       const items = [];
       for (const item of (payload.items || []).filter((entry) => entry.mediaUrl)) {
         if (!isSeal(item.text)) {
@@ -2566,6 +2850,9 @@
           items.push({ ...item, mediaUrl, text: '' });
         } catch { /* a mídia protegida fica de fora da grade */ }
       }
+      if (onCard && ($('personCard').hidden || payload.with !== cardWith)) return;
+      if (!onCard && ($('library').hidden || payload.with !== currentId)) return;
+      body.replaceChildren();
       if (!items.length) {
         const empty = document.createElement('p');
         empty.className = 'sys';
@@ -2613,6 +2900,7 @@
     function openLibrary() {
       closeThreadMenu();
       closeFind();
+      closePersonCard();
       $('library').hidden = false;
       const body = $('libraryBody');
       body.replaceChildren();
@@ -2639,6 +2927,16 @@
       $('threadMenu').hidden = !open;
       $('threadMenuBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
     };
+    $('peer').onclick = openCurrentCard;
+    $('peerPhoto').onclick = openCurrentCard;
+    $('personClose').onclick = closePersonCard;
+    $('personPhoto').onclick = () => {
+      const img = $('personFace').querySelector('img');
+      if (img && img.src) openViewer(img.src);
+    };
+    $('personCard').addEventListener('click', (event) => {
+      if (event.target === $('personCard')) closePersonCard();
+    });
     $('menuMedia').onclick = openLibrary;
     $('menuFind').onclick = openFind;
     $('menuBlock').onclick = blockCurrent;
@@ -3200,6 +3498,7 @@
         $('settingsBtn').setAttribute('aria-expanded', 'false');
         closeBell();
         closeMsgMenu();
+        closePersonCard();
         paintProfile();
       }
       chatEl.classList.toggle('profile', !!on);
@@ -3280,6 +3579,7 @@
       syncTabs();
       if (on) {
         closeMsgMenu();
+        closePersonCard();
         syncNotifyButton();
         syncInstall();
         const allowed = 'Notification' in window && Notification.permission === 'granted';
@@ -5006,6 +5306,7 @@
           showFindResults(m);
         } else if (m.type === 'blocked') {
           hint('Contato bloqueado.');
+          if (cardWith === m.userId) closePersonCard();
           if (currentId === m.userId) showPeople();
         } else if (m.type === 'retention') {
           showRetention(Number(m.days) || 0);
