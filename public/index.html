@@ -2678,15 +2678,27 @@
     }
 
     function closeLibrary() {
+      releaseBlobs(sheetBlobs);
       $('library').hidden = true;
       $('libraryBody').replaceChildren();
     }
 
     let cardWith = '';
     let cardKind = 'direct';
+    const cardBlobs = [];
+    const sheetBlobs = [];
+
+    function releaseBlobs(list) {
+      while (list.length) {
+        const url = list.pop();
+        const used = [...box.querySelectorAll('.media, audio')].some((el) => el.src === url || el.currentSrc === url);
+        if (!used) URL.revokeObjectURL(url);
+      }
+    }
 
     function closePersonCard() {
       cardWith = '';
+      releaseBlobs(cardBlobs);
       $('personCard').hidden = true;
       $('personMedia').replaceChildren();
     }
@@ -2757,10 +2769,16 @@
       $('personCard').hidden = false;
       const body = $('personMedia');
       body.replaceChildren();
-      const note = document.createElement('p');
-      note.className = 'sys';
-      note.textContent = 'Carregando mídias…';
-      body.appendChild(note);
+      body.dataset.pending = '0';
+      const ready = paintReadyMedia(body, person.id, cardKind);
+      const stored = storedMedia(person.id, cardKind);
+      if (!ready && !stored.length) {
+        const note = document.createElement('p');
+        note.className = 'sys';
+        note.textContent = 'Carregando mídias…';
+        body.appendChild(note);
+      }
+      if (stored.length) fillLibrary(body, stored, true, person.id);
       send(cardKind === 'group'
         ? { type: 'library', groupId: person.id }
         : { type: 'library', userId: person.id });
@@ -2832,69 +2850,153 @@
       requestOlder();
     }
 
-    async function showLibrary(payload) {
-      const onCard = !$('personCard').hidden && payload.with === cardWith;
-      const onLibrary = !$('library').hidden && payload.with === currentId;
-      if (!onCard && !onLibrary) return;
-      const body = onCard ? $('personMedia') : $('libraryBody');
-      const items = [];
-      for (const item of (payload.items || []).filter((entry) => entry.mediaUrl)) {
-        if (!isSeal(item.text)) {
-          items.push(item);
-          continue;
-        }
-        const opened = await readySeal(item.text, item.from);
-        if (!opened || !opened.k) continue;
-        try {
-          const mediaUrl = await decryptMedia(item.mediaUrl, opened.k, opened.mime || '');
-          items.push({ ...item, mediaUrl, text: '' });
-        } catch { /* a mídia protegida fica de fora da grade */ }
+    function libraryOpen(onCard, withId) {
+      if (onCard) return !$('personCard').hidden && cardWith === withId;
+      return !$('library').hidden && currentId === withId;
+    }
+
+    function libraryGrid(body) {
+      let grid = body.querySelector('.library-grid');
+      if (!grid) {
+        grid = document.createElement('div');
+        grid.className = 'library-grid';
+        const sounds = body.querySelector('.library-audio');
+        body.insertBefore(grid, sounds);
       }
-      if (onCard && ($('personCard').hidden || payload.with !== cardWith)) return;
-      if (!onCard && ($('library').hidden || payload.with !== currentId)) return;
-      body.replaceChildren();
-      if (!items.length) {
+      return grid;
+    }
+
+    function librarySounds(body) {
+      let stack = body.querySelector('.library-audio');
+      if (!stack) {
+        stack = document.createElement('div');
+        stack.className = 'library-audio';
+        body.appendChild(stack);
+      }
+      return stack;
+    }
+
+    function placeLibraryItem(body, item) {
+      let node;
+      if (item.kind === 'image') {
+        node = document.createElement('button');
+        node.type = 'button';
+        node.setAttribute('aria-label', 'Abrir foto');
+        const img = document.createElement('img');
+        img.src = item.mediaUrl;
+        img.alt = '';
+        node.appendChild(img);
+        node.onclick = () => openViewer(item.mediaUrl);
+        libraryGrid(body).appendChild(node);
+      } else if (item.kind === 'video') {
+        node = document.createElement('video');
+        node.src = item.mediaUrl;
+        node.controls = true;
+        node.playsInline = true;
+        node.setAttribute('controlsList', 'nodownload noplaybackrate');
+        node.disablePictureInPicture = true;
+        node.addEventListener('contextmenu', (event) => event.preventDefault());
+        libraryGrid(body).appendChild(node);
+      } else if (item.kind === 'audio') {
+        node = audioPlayer(item.mediaUrl);
+        librarySounds(body).appendChild(node);
+      } else return null;
+      if (item.id) node.dataset.id = item.id;
+      body.querySelectorAll('.sys').forEach((note) => note.remove());
+      return node;
+    }
+
+    function storedMedia(personId, kind) {
+      const entry = threadCache.get(storeKey(kind, personId));
+      if (!entry) return [];
+      return entry.messages.filter((item) => item && item.id && item.mediaUrl && (item.kind === 'image' || item.kind === 'video' || item.kind === 'audio'));
+    }
+
+    function paintReadyMedia(body, personId, kind) {
+      const same = currentId === personId && ((kind === 'group') === (currentKind === 'group'));
+      if (!same) return 0;
+      const ready = [...box.querySelectorAll('.msg')].filter((node) => {
+        const mediaKind = node.dataset.mediaKind;
+        if (mediaKind !== 'image' && mediaKind !== 'video' && mediaKind !== 'audio') return false;
+        const media = node.querySelector('.media, audio');
+        const src = media && (media.currentSrc || media.src);
+        return !!(src && src.startsWith('blob:'));
+      }).sort((a, b) => Number(b.dataset.time || 0) - Number(a.dataset.time || 0));
+      ready.forEach((node) => {
+        const media = node.querySelector('.media, audio');
+        placeLibraryItem(body, {
+          id: node.dataset.id || '',
+          kind: node.dataset.mediaKind,
+          mediaUrl: media.currentSrc || media.src,
+        });
+      });
+      return ready.length;
+    }
+
+    async function openLibraryItem(item) {
+      if (!isSeal(item.text)) return item.mediaUrl;
+      const opened = await readySeal(item.text, item.from);
+      if (!opened || !opened.k) return '';
+      try {
+        return await decryptMedia(item.mediaUrl, opened.k, opened.mime || '');
+      } catch {
+        return '';
+      }
+    }
+
+    function libraryHas(body, id) {
+      return [...body.querySelectorAll('[data-id]')].some((node) => node.dataset.id === id);
+    }
+
+    async function fillLibrary(body, items, onCard, withId) {
+      const fresh = (items || []).filter((item) => item && item.mediaUrl && item.id && !libraryHas(body, item.id));
+      const ordered = [
+        ...fresh.filter((item) => item.kind === 'image'),
+        ...fresh.filter((item) => item.kind === 'video'),
+        ...fresh.filter((item) => item.kind === 'audio'),
+      ];
+      body.dataset.pending = String((Number(body.dataset.pending) || 0) + ordered.length);
+      const blobs = onCard ? cardBlobs : sheetBlobs;
+      let cursor = 0;
+      const workers = Math.min(4, ordered.length);
+      await Promise.all(Array.from({ length: workers }, async () => {
+        while (cursor < ordered.length) {
+          const item = ordered[cursor];
+          cursor += 1;
+          if (!libraryOpen(onCard, withId)) return;
+          let url = '';
+          try {
+            url = await openLibraryItem(item);
+          } catch { url = ''; }
+          const made = !!(url && url !== item.mediaUrl && url.startsWith('blob:'));
+          if (!libraryOpen(onCard, withId)) {
+            if (made) URL.revokeObjectURL(url);
+            return;
+          }
+          if (url && !libraryHas(body, item.id)) {
+            if (made) blobs.push(url);
+            placeLibraryItem(body, { ...item, mediaUrl: url });
+          } else if (made) URL.revokeObjectURL(url);
+          const left = Math.max(0, (Number(body.dataset.pending) || 1) - 1);
+          body.dataset.pending = String(left);
+        }
+      }));
+      if (!libraryOpen(onCard, withId) || Number(body.dataset.pending) > 0) return;
+      if (!body.querySelector('[data-id]')) {
+        body.replaceChildren();
         const empty = document.createElement('p');
         empty.className = 'sys';
         empty.textContent = 'Nenhuma mídia nesta conversa.';
         body.appendChild(empty);
-        return;
       }
-      const visual = items.filter((item) => item.kind === 'image' || item.kind === 'video');
-      const sounds = items.filter((item) => item.kind === 'audio');
-      if (visual.length) {
-        const grid = document.createElement('div');
-        grid.className = 'library-grid';
-        visual.forEach((item) => {
-          if (item.kind === 'image') {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.setAttribute('aria-label', 'Abrir foto');
-            const img = document.createElement('img');
-            img.src = item.mediaUrl;
-            img.alt = '';
-            btn.appendChild(img);
-            btn.onclick = () => openViewer(item.mediaUrl);
-            grid.appendChild(btn);
-          } else {
-            const video = document.createElement('video');
-            video.src = item.mediaUrl;
-            video.controls = true;
-            video.playsInline = true;
-            video.setAttribute('controlsList', 'nodownload noplaybackrate');
-            video.disablePictureInPicture = true;
-            video.addEventListener('contextmenu', (event) => event.preventDefault());
-            grid.appendChild(video);
-          }
-        });
-        body.appendChild(grid);
-      }
-      if (sounds.length) {
-        const stack = document.createElement('div');
-        stack.className = 'library-audio';
-        sounds.forEach((item) => stack.appendChild(audioPlayer(item.mediaUrl)));
-        body.appendChild(stack);
-      }
+    }
+
+    function showLibrary(payload) {
+      const onCard = !$('personCard').hidden && payload.with === cardWith;
+      const onLibrary = !$('library').hidden && payload.with === currentId;
+      if (!onCard && !onLibrary) return;
+      const body = onCard ? $('personMedia') : $('libraryBody');
+      fillLibrary(body, payload.items || [], onCard, payload.with);
     }
 
     function openLibrary() {
